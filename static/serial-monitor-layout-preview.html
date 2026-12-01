@@ -155,7 +155,6 @@ body[data-tool="serial_monitor"] .serial-status { margin: 5px 0 0; }
           <summary class="pane-head"><h2 class="pane-title">共享会话</h2></summary>
           <label class="field"><span class="field-label">本窗口名称</span><span class="field-inline"><input id="viewer-name" type="text" value="我的排查窗口" maxlength="40" autocomplete="off"><button id="btn-rename" class="btn ghost small" type="button">更新</button></span></label>
           <div id="control-status" class="serial-control" data-owner="self" aria-live="polite">控制模式 · 本窗口可输入</div>
-          <div class="serial-buttons"><button id="btn-acquire" class="btn primary small" type="button" disabled>取得控制权</button><button id="btn-release" class="btn ghost small" type="button">交还控制权</button></div>
           <details class="serial-session-details">
             <summary>会话信息与日志</summary>
             <dl class="serial-details"><dt>会话编号</dt><dd>3f9a2c1de8b7</dd><dt>接收日志</dt><dd>logs/serial/serial-3f9a2c1d.log</dd></dl>
@@ -172,6 +171,7 @@ body[data-tool="serial_monitor"] .serial-status { margin: 5px 0 0; }
             <button id="tab-scripts" class="btn ghost small" type="button" role="tab" aria-selected="false">Shell 脚本</button>
           </div>
           <div class="pane-tools">
+            <button id="btn-control" class="btn ghost small" type="button">交还控制权</button>
             <button id="btn-clear-terminal" class="btn ghost small" type="button">清屏</button>
             <button id="btn-export" class="btn ghost small" type="button">导出缓冲</button>
             <button id="btn-macro-toggle" class="btn ghost small" type="button" aria-pressed="true" title="显示 / 收起快捷宏">快捷宏</button>

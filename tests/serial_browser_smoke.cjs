@@ -191,7 +191,7 @@ async function main() {
     await terminalFits(operator);
     const macroProbe = await context.newPage();
     await macroProbe.goto(base + 'serial-monitor');
-    await enabled(macroProbe, '#btn-acquire', true);
+    await enabled(macroProbe, '#btn-control', true);
     assert.equal(await macroProbe.locator('#serial-macros').evaluate(element => element.getBoundingClientRect().width), savedMacroWidth,
       'new pages restore the macro-panel width');
     await macroProbe.close();
@@ -259,7 +259,7 @@ async function main() {
     await operator.screenshot({ path: path.join(output, 'serial-terminal-resized.png'), fullPage: true });
     const layoutProbe = await context.newPage();
     await layoutProbe.goto(base + 'serial-monitor');
-    await enabled(layoutProbe, '#btn-acquire', true);
+    await enabled(layoutProbe, '#btn-control', true);
     assert.equal(await layoutProbe.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height), savedTerminalHeight,
       'a new page restores the chosen terminal height');
     await layoutProbe.close();
@@ -285,7 +285,7 @@ async function main() {
 
     const observer = await context.newPage();
     await observer.goto(base + 'serial-monitor');
-    await enabled(observer, '#btn-acquire', true);
+    await enabled(observer, '#btn-control', true);
     assert.equal(await observer.locator('.pane-params').evaluate(element => element.getBoundingClientRect().width), savedWidth,
       'a new page restores the saved panel width');
     await waitText(observer, '中文终端');
@@ -298,16 +298,16 @@ async function main() {
     assert.deepEqual((await fixture('state')).writes[0].map(value => Buffer.from(value, 'base64').toString()), ['status\r']);
 
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', true);
     await enabled(operator, '#send-text', false);
     await observer.locator('#send-text').fill('after-takeover');
     await observer.locator('#btn-send').click();
     await waitText(operator, 'after-takeover');
     assert.equal((await fixture('state')).opens, 1);
-    await observer.locator('#btn-release').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', false);
-    await operator.locator('#btn-acquire').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
 
     // Real keyboard input follows the same writer gate.
@@ -370,7 +370,7 @@ async function main() {
     await operator.locator('.serial-macro-trigger').filter({ hasText: '登录用户' }).waitFor();
     assert.equal(await operator.locator('.serial-macro-trigger').first().isDisabled(), true, 'refresh must not bypass controller ownership');
     operator.once('dialog', dialog => dialog.accept());
-    await operator.locator('#btn-acquire').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
     assert.equal((await fixture('state')).opens, 1);
 
@@ -433,13 +433,13 @@ async function main() {
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(() => typeof window.__serialClipboard.resolve === 'function');
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(operator, '#send-text', false);
     await operator.evaluate(() => { window.__serialClipboard.defer = false; window.__serialClipboard.resolve('STALE_PASTE_MUST_NOT_SEND'); });
     await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('未粘贴'));
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
-    await observer.locator('#btn-release').click();
-    await operator.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
 
     // Exercise the desktop bridge route without reading the Windows clipboard.
@@ -534,7 +534,7 @@ async function main() {
     assert.equal((await fixture('state')).writes[0].length, beforeReplay);
     assert.equal((await fixture('state')).opens, 1);
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', true);
 
     // Preserve split multibyte output through the actual terminal parser.
@@ -596,7 +596,7 @@ async function main() {
     await observer.close();
     assert.equal((await fixture('state')).closed[0], false);
     next.once('dialog', dialog => dialog.accept());
-    await next.locator('#btn-acquire').click();
+    await next.locator('#btn-control').click();
     await enabled(next, '#send-text', true);
     await next.locator('#btn-disconnect').click();
     await enabled(next, '#btn-connect', true);

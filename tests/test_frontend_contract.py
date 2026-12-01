@@ -105,6 +105,16 @@ class SerialMonitorLayoutTest(unittest.TestCase):
                        "connectSerial", "fillPreset", "btn-macro-toggle"):
             self.assertIn(needle, js)
 
+    def test_single_control_button_and_selection_color(self):
+        html = read("static/serial-monitor.html")
+        self.assertIn('id="btn-control"', html)
+        self.assertNotIn("btn-acquire", html)
+        self.assertNotIn("btn-release", html)
+        js = read("static/serial-monitor.js")
+        self.assertIn("control/acquire", js)
+        self.assertIn("control/release", js)
+        self.assertIn("selectionBackground", js)
+
 
 class HiddenAttributeTest(unittest.TestCase):
     def test_hidden_beats_component_display(self):

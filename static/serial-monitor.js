@@ -13,7 +13,9 @@
   var macroItems = [], macroRevision = -1, macroLoading = null, editingMacroId = '', macroSaving = false;
   var macroEndings = { none: '', cr: '\r', lf: '\n', crlf: '\r\n' };
   var terminal = new Terminal({ fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
-    cursorBlink: true, scrollback: 5000, disableStdin: true, convertEol: false, rightClickSelectsWord: false });
+    cursorBlink: true, scrollback: 5000, disableStdin: true, convertEol: false, rightClickSelectsWord: false,
+    theme: { selectionBackground: 'rgba(108, 111, 216, 0.55)',
+             selectionInactiveBackground: 'rgba(108, 111, 216, 0.28)' } });
   var fit = new FitAddon.FitAddon();
   var fitFrame = 0;
   terminal.loadAddon(fit);
@@ -326,9 +328,15 @@
     $('#serial-config').querySelectorAll('input,select').forEach(function (input) { input.disabled = active; });
     $('#btn-connect').disabled = active || !credentials;
     $('#btn-disconnect').disabled = !active || !credentials || currentOwner !== credentials.clientId;
-    $('#btn-acquire').disabled = !connected || !credentials || canWrite();
-    $('#btn-acquire').textContent = controller && !canWrite() ? '接管控制权' : '取得控制权';
-    $('#btn-release').disabled = !canWrite();
+    var controlBtn = $('#btn-control');
+    controlBtn.disabled = !connected || !credentials;
+    var owns = canWrite();
+    controlBtn.textContent = owns ? '交还控制权' : (controller ? '接管控制权' : '取得控制权');
+    controlBtn.classList.toggle('primary', !owns);
+    controlBtn.classList.toggle('ghost', owns);
+    controlBtn.title = owns
+      ? '交还写入控制权，其他窗口可以输入'
+      : '取得写入控制权后才能向板子发送命令';
     ['#send-text', '#btn-send', '#btn-enter', '#btn-interrupt'].forEach(function (id) { $(id).disabled = !canInput(); });
     terminal.options.disableStdin = !canInput();
     renderScriptState();
@@ -449,12 +457,18 @@
     }).catch(function (err) { $('#ports-status').textContent = err.message; });
   }
   $('#btn-refresh-ports').addEventListener('click', refreshPorts); refreshPorts();
-  $('#btn-acquire').addEventListener('click', function () {
-    var other = state.extra.controller && state.extra.controller.clientId !== credentials.clientId;
+  $('#btn-control').addEventListener('click', function () {
+    if (canWrite()) {
+      post('control/release').then(function () {
+        show('已交还控制权；板子当前程序继续运行。', '');
+      }).catch(fail);
+      return;
+    }
+    var other = state && state.extra.controller &&
+      state.extra.controller.clientId !== credentials.clientId;
     if (other && !window.confirm('接管后原窗口将变为只读。此操作不会中断板子程序或清除半条输入；请先确认终端状态。')) return;
     post('control/acquire', { force: !!other }).then(function () { terminal.focus(); }).catch(fail);
   });
-  $('#btn-release').addEventListener('click', function () { post('control/release').catch(fail); });
   $('#btn-rename').addEventListener('click', function () {
     post('clients/rename', { name: $('#viewer-name').value }).then(function () {
       try { localStorage.setItem('serial-viewer-name', $('#viewer-name').value); } catch (e) { /* optional */ }
