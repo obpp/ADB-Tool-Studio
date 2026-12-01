@@ -80,6 +80,32 @@ class SerialModeTest(unittest.TestCase):
         self.assertNotIn("connRow.hidden = activeId === 'serial_monitor'", js)
 
 
+class SerialMonitorLayoutTest(unittest.TestCase):
+    def test_session_presets_and_expanded_params(self):
+        html = read("static/serial-monitor.html")
+        for dom_id in ("serial-preset-list", "btn-preset-save",
+                       "btn-preset-new", "btn-preset-delete",
+                       "serial-preset-dialog", "serial-preset-name",
+                       "cfg-bits", "cfg-parity", "cfg-stops", "cfg-flow"):
+            self.assertIn('id="%s"' % dom_id, html)
+        self.assertIn("serial-advanced-inline", html)
+        self.assertNotIn('id="serial-advanced"', html)
+
+    def test_compact_terminal_toolbar_and_telemetry(self):
+        html = read("static/serial-monitor.html")
+        for dom_id in ("serial-command-bar", "serial-telemetry", "meta-rx",
+                       "meta-tx", "meta-viewers", "buffer-status",
+                       "btn-macro-toggle"):
+            self.assertIn(dom_id, html)
+        self.assertNotIn("serial-clipboard-tools", html)
+
+    def test_js_wires_presets_and_connect(self):
+        js = read("static/serial-monitor.js")
+        for needle in ("presets/list", "presets/save", "presets/delete",
+                       "connectSerial", "fillPreset", "btn-macro-toggle"):
+            self.assertIn(needle, js)
+
+
 class HiddenAttributeTest(unittest.TestCase):
     def test_hidden_beats_component_display(self):
         # .field { display:flex } 会盖掉浏览器对 [hidden] 的默认 display:none，

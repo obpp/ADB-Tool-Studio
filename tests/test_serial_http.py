@@ -48,6 +48,20 @@ class SerialHttpTests(unittest.TestCase):
         return {"clientId": self.actor["clientId"], "token": self.actor["token"],
                 "sessionId": self.tool.extra()["sessionId"], **fields}
 
+    def test_session_presets_over_http(self):
+        status, reply = self.request("presets/save", self.auth(
+            name="HTTP 预设", port="SIMULATED_PORT", baudrate=115200,
+            bytesize=8, parity="N", stopbits=1, flow="none", saveLog=True))
+        self.assertEqual(status, 200)
+        preset_id = reply["preset"]["id"]
+        status, reply = self.request("presets/list", self.auth())
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in reply["presets"]], [preset_id])
+        status, reply = self.request("presets/delete", self.auth(id=preset_id))
+        self.assertEqual(status, 200)
+        _, reply = self.request("presets/list", self.auth())
+        self.assertEqual(reply["presets"], [])
+
     def connect(self):
         self.assertEqual(self.request("start", self.auth(config={"port": "SIMULATED_PORT"}))[0], 200)
         wait_for(lambda: self.tool.extra()["connected"])
