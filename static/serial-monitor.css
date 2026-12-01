@@ -22,7 +22,7 @@ body[data-tool="serial_monitor"] .rule { flex-shrink: 0; margin: 0 20px; }
 .serial-splitter::before { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--rule); }
 .serial-splitter::after { content: '⋮'; position: absolute; top: 45%; left: 0; width: 8px; text-align: center; color: var(--ink-3); background: var(--surface); }
 .serial-splitter:hover, .serial-splitter:focus-visible { background: var(--rule-2); }
-body.serial-resizing { cursor: col-resize; user-select: none; }
+body.serial-resizing, body.serial-resizing-macro { cursor: col-resize; user-select: none; }
 body.serial-resizing-height { cursor: ns-resize; user-select: none; }
 .serial-workspace .field-inline input { flex: 1; width: 0; min-width: 0; }
 .serial-status { margin: 6px 0 0; min-height: 18px; color: var(--ink-2); }
@@ -38,7 +38,11 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
 .serial-console-pane > .pane-head { gap: 6px; }
 .serial-console-pane .pane-tools { flex-wrap: wrap; gap: 6px; }
 .serial-console-pane > :not(.serial-stage) { flex-shrink: 0; }
-.serial-stage { display: flex; flex: 1 1 280px; gap: 12px; min-width: 0; min-height: 120px; }
+.serial-stage { display: flex; flex: 1 1 280px; gap: 0; min-width: 0; min-height: 120px; }
+.serial-macro-splitter { position: relative; flex: 0 0 12px; width: 12px; cursor: col-resize; touch-action: none; border-radius: var(--radius); }
+.serial-macro-splitter::before { content: ''; position: absolute; top: 0; bottom: 0; left: 6px; width: 1px; background: var(--rule); }
+.serial-macro-splitter::after { content: '⋮'; position: absolute; top: 45%; left: 2px; width: 8px; text-align: center; color: var(--ink-3); background: var(--surface); }
+.serial-macro-splitter:hover, .serial-macro-splitter:focus-visible { background: var(--rule-2); }
 .serial-console-pane[data-terminal-height]:not([data-view="scripts"]):not(.is-expanded) .serial-stage { flex: 0 0 var(--serial-terminal-height); height: var(--serial-terminal-height); }
 .serial-height-splitter { display: flex; flex: none; height: 12px; align-items: center; justify-content: center; cursor: ns-resize; touch-action: none; color: var(--ink-3); border-radius: var(--radius); }
 .serial-height-splitter span { font-size: 16px; line-height: 8px; width: 56px; text-align: center; border-bottom: 1px solid var(--rule); }
@@ -76,7 +80,7 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
 .serial-script-job[data-phase="failed"], .serial-script-job[data-phase="timeout"] { border-left: 3px solid var(--critical); }
 .serial-script-job[data-phase="completed"] { border-left: 3px solid var(--good); }
 .serial-script-toolbar .hint { margin: 0; }
-.serial-macro-panel { display: flex; flex-direction: column; flex: 0 0 164px; width: 164px; min-height: 0; padding-left: 12px; border-left: 1px solid var(--rule); }
+.serial-macro-panel { display: flex; flex-direction: column; flex: 0 0 var(--serial-macro-width, 164px); width: var(--serial-macro-width, 164px); min-height: 0; padding-left: 12px; }
 .serial-macro-heading, .serial-macro-row, .serial-macro-actions { display: flex; align-items: center; gap: 6px; }
 .serial-macro-heading { justify-content: space-between; }
 .serial-macro-heading .pane-title { margin: 0; }
@@ -101,10 +105,11 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
   .serial-workspace { display: flex; flex-direction: column; overflow-y: auto; }
   .serial-workspace > .pane-params { overflow: visible; }
   .serial-splitter { display: none; }
+  .serial-macro-splitter { display: none; }
   .serial-workspace > .pane { flex: none; }
   .serial-console-pane:not(.is-expanded) { height: 620px; min-height: 620px; }
   .serial-stage { min-height: 320px; }
-  .serial-console-pane:not([data-view="scripts"]) .serial-stage { flex-direction: column; min-height: 440px; }
+  .serial-console-pane:not([data-view="scripts"]) .serial-stage { flex-direction: column; gap: 12px; min-height: 440px; }
   .serial-macro-panel { width: auto; flex: none; max-height: 150px; border-left: 0; border-top: 1px solid var(--rule); padding: 10px 0 0; }
   .serial-macro-list { display: flex; flex-wrap: wrap; gap: 7px; min-height: 0; max-height: 90px; }
   .serial-macro-row { max-width: 100%; }

@@ -181,6 +181,46 @@ async function main() {
     await splitter.focus();
     await operator.keyboard.press('ArrowRight');
     const savedWidth = await widthOf('.pane-params');
+    const macroGrip = operator.locator('#serial-macro-splitter');
+    const initialTerminalWidth = await widthOf('#terminal');
+    const macroBox = await macroGrip.boundingBox();
+    await operator.mouse.move(macroBox.x + macroBox.width / 2, macroBox.y + macroBox.height / 2);
+    await operator.mouse.down();
+    await operator.mouse.move(macroBox.x + macroBox.width / 2 - 80, macroBox.y + macroBox.height / 2, { steps: 8 });
+    await operator.mouse.up();
+    await operator.waitForTimeout(100);
+    const savedMacroWidth = await widthOf('#serial-macros');
+    assert.ok(savedMacroWidth > 240 && await widthOf('#terminal') < initialTerminalWidth - 70,
+      'the right splitter directly changes terminal and macro widths');
+    await terminalFits(operator);
+    const macroProbe = await context.newPage();
+    await macroProbe.goto(base + 'serial-monitor');
+    await enabled(macroProbe, '#btn-acquire', true);
+    assert.equal(await macroProbe.locator('#serial-macros').evaluate(element => element.getBoundingClientRect().width), savedMacroWidth,
+      'new pages restore the macro-panel width');
+    await macroProbe.close();
+    const collapseBox = await macroGrip.boundingBox();
+    await operator.mouse.move(collapseBox.x + collapseBox.width / 2, collapseBox.y + collapseBox.height / 2);
+    await operator.mouse.down();
+    await operator.mouse.move(collapseBox.x + collapseBox.width / 2 + savedMacroWidth, collapseBox.y + collapseBox.height / 2, { steps: 10 });
+    await operator.mouse.up();
+    await operator.waitForTimeout(100);
+    assert.equal(await operator.locator('#serial-macros').isHidden(), true, 'dragging to the right collapses the macro panel');
+    assert.ok(await widthOf('#terminal') > initialTerminalWidth + 150, 'the terminal uses the freed width');
+    await terminalFits(operator);
+    await operator.setViewportSize({ width: 390, height: 844 });
+    await operator.waitForTimeout(100);
+    assert.equal(await operator.locator('#serial-macros').isHidden(), false, 'stacked mobile macros remain accessible');
+    await operator.setViewportSize({ width: 1440, height: 1000 });
+    await operator.waitForTimeout(100);
+    assert.equal(await operator.locator('#serial-macros').isHidden(), true, 'desktop collapse preference survives a resize');
+    await operator.screenshot({ path: path.join(output, 'serial-terminal-wide.png'), fullPage: true });
+    await macroGrip.focus();
+    await operator.keyboard.press('ArrowLeft');
+    assert.equal(await operator.locator('#serial-macros').isHidden(), false, 'keyboard input can expand collapsed macros');
+    await operator.keyboard.press('ArrowLeft');
+    await macroGrip.dblclick();
+    assert.equal(await widthOf('#serial-macros'), 164, 'double-click restores the default macro width');
     const normalTerminal = await operator.locator('#terminal').boundingBox();
     await operator.locator('#btn-maximize-terminal').click();
     await operator.waitForTimeout(100);
@@ -598,6 +638,7 @@ async function main() {
       'keyboard input', 'history replay', 'UTF-8 chunks', 'raw export', 'SSE recovery and clipping',
       'compact serial parameters', 'draggable panel width', 'terminal maximize and restore',
       'draggable terminal height and persistence', 'preset and custom baud rates',
+      'terminal/macro width splitter and collapse',
       'desktop/mobile layout', 'persistent literal macro buttons', 'macro ending and shared updates',
       'right-click copy/paste', 'clipboard ownership race', 'native clipboard bridge',
       'page close preserves connection', 'busy port', 'manual reconnect', 'USB unplug', 'stop all'],

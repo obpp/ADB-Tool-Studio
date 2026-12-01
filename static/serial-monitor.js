@@ -140,6 +140,62 @@
   window.addEventListener('resize', function () { setTerminalHeight(terminalHeight, false); });
   setTerminalHeight(terminalHeight, false);
 
+  var macroPanel = $('#serial-macros'), macroSplitter = $('#serial-macro-splitter');
+  var macroWidth = 164, renderedMacroWidth = 164, macroResizeStart = null;
+  try {
+    var savedMacroWidth = localStorage.getItem('serial-macro-width');
+    if (savedMacroWidth !== null && savedMacroWidth !== '' && Number(savedMacroWidth) >= 0 && Number(savedMacroWidth) <= 400) {
+      macroWidth = Number(savedMacroWidth);
+    }
+  } catch (e) { /* optional layout preference */ }
+  function setMacroWidth(value, save) {
+    macroWidth = value < 80 ? 0 : Math.max(132, Math.min(400, value));
+    var mobile = matchMedia('(max-width: 760px)').matches;
+    var scripts = consolePane.getAttribute('data-view') === 'scripts';
+    macroSplitter.hidden = mobile || scripts;
+    macroPanel.hidden = scripts || (!mobile && macroWidth === 0);
+    if (save) {
+      try { localStorage.setItem('serial-macro-width', String(macroWidth)); } catch (e) { /* optional */ }
+    }
+    if (mobile || scripts) return;
+    var maximum = Math.max(132, Math.min(400, stage.clientWidth - 220 - 12));
+    renderedMacroWidth = Math.min(maximum, macroWidth);
+    stage.style.setProperty('--serial-macro-width', renderedMacroWidth + 'px');
+    macroSplitter.setAttribute('aria-valuemin', '0');
+    macroSplitter.setAttribute('aria-valuemax', String(Math.round(maximum)));
+    macroSplitter.setAttribute('aria-valuenow', String(Math.round(renderedMacroWidth)));
+    macroSplitter.setAttribute('aria-valuetext', renderedMacroWidth ? '快捷宏宽度 ' + Math.round(renderedMacroWidth) + ' 像素' : '快捷宏已收起，向左拖动可展开');
+  }
+  function finishMacroResize() {
+    if (!macroResizeStart) return;
+    macroResizeStart = null;
+    document.body.classList.remove('serial-resizing-macro');
+    setMacroWidth(macroWidth, true);
+  }
+  macroSplitter.addEventListener('pointerdown', function (event) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    macroResizeStart = { x: event.clientX, width: renderedMacroWidth };
+    macroSplitter.setPointerCapture(event.pointerId);
+    document.body.classList.add('serial-resizing-macro');
+  });
+  macroSplitter.addEventListener('pointermove', function (event) {
+    if (macroResizeStart) setMacroWidth(macroResizeStart.width - event.clientX + macroResizeStart.x, false);
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (event) {
+    macroSplitter.addEventListener(event, finishMacroResize);
+  });
+  macroSplitter.addEventListener('dblclick', function () { setMacroWidth(164, true); });
+  macroSplitter.addEventListener('keydown', function (event) {
+    var value = { ArrowLeft: renderedMacroWidth ? renderedMacroWidth + 20 : 132,
+      ArrowRight: renderedMacroWidth <= 132 ? 0 : renderedMacroWidth - 20, Home: 400, End: 0 }[event.key];
+    if (value === undefined) return;
+    event.preventDefault(); setMacroWidth(value, true);
+  });
+  new ResizeObserver(function () { setMacroWidth(macroWidth, false); }).observe(stage);
+  window.addEventListener('resize', function () { setMacroWidth(macroWidth, false); });
+  setMacroWidth(macroWidth, false);
+
   $('#cfg-baud-preset').addEventListener('change', function () {
     if (this.disabled || !this.value) return;
     $('#cfg-baud').value = this.value;
@@ -510,7 +566,7 @@
     $('.serial-console-pane').setAttribute('data-view', view);
     $('#terminal').hidden = scripts;
     $('#serial-script-view').hidden = !scripts;
-    $('#serial-macros').hidden = scripts;
+    setMacroWidth(macroWidth, false);
     heightSplitter.hidden = scripts;
     $('#serial-terminal-controls').hidden = scripts;
     $('#tab-terminal').setAttribute('aria-selected', String(!scripts));
