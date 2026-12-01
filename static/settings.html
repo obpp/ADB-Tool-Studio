@@ -33,10 +33,11 @@
 
       <section class="settings-card" id="conn-card" aria-labelledby="conn-title">
         <h2 class="help-h2" id="conn-title">连接方式</h2>
-        <p class="hint">所有功能共用这里的选择。切到 SSH 后，脚本执行、替换镜像、推送文件和反向隧道都走 SSH；切回 ADB 后行为与以前一致。</p>
+        <p class="hint">所有功能共用这里的选择。切到 SSH 后，脚本执行、替换镜像、推送文件和反向隧道都走 SSH；切到串口后只保留串口监控；切回 ADB 后行为与以前一致。</p>
         <div class="mode-tabs" role="tablist" aria-label="连接方式">
           <button class="mode-tab" id="conn-mode-adb" type="button" role="tab" aria-selected="true">ADB</button>
           <button class="mode-tab" id="conn-mode-ssh" type="button" role="tab" aria-selected="false">SSH</button>
+          <button class="mode-tab" id="conn-mode-serial" type="button" role="tab" aria-selected="false">串口</button>
         </div>
         <div class="mode-panel" id="conn-panel-adb">
           <p class="hint">设备的序列号和 adb 路径仍在各功能页选择。这里的检测只表示后端能不能列出设备。</p>
@@ -67,6 +68,9 @@
                 <input id="conn-remount" type="text" autocomplete="off" spellcheck="false"></label>
             </div>
           </details>
+        </div>
+        <div class="mode-panel" id="conn-panel-serial" hidden>
+          <p class="hint">串口参数在串口页选择，这里只切换当前通道。切到串口后，侧边栏只保留串口监控，其余 ADB/SSH 功能隐藏。</p>
         </div>
         <p id="conn-status" class="form-status" role="status"></p>
         <div class="form-actions">

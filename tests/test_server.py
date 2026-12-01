@@ -107,6 +107,37 @@ class ServerConnectionTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('<body data-tool="%s">' % first["id"], text)
 
+    def test_serial_mode_shows_only_serial_monitor(self):
+        status, payload = self.call("POST", "/api/connection", {"mode": "serial"})
+        self.assertEqual(status, 200)
+        status, payload = self.call("GET", "/api/tools")
+        self.assertEqual(payload["connection"]["mode"], "serial")
+        ids = [t["id"] for t in payload["tools"]]
+        self.assertEqual(ids, ["serial_monitor"])
+
+    def test_root_page_in_serial_mode(self):
+        self.call("POST", "/api/connection", {"mode": "serial"})
+        status, text = self.get_text("/")
+        self.assertEqual(status, 200)
+        self.assertIn('<body data-tool="serial_monitor">', text)
+
+    def test_non_serial_start_blocked_in_serial_mode(self):
+        self.call("POST", "/api/connection", {"mode": "serial"})
+        status, payload = self.call("POST", "/api/script_runner/start", {})
+        self.assertEqual(status, 400)
+        self.assertIn("串口模式", payload["error"])
+
+    def test_serial_running_does_not_block_mode_switch(self):
+        tool = server.registry.get("serial_monitor")
+        tool.status = "running"
+        try:
+            status, payload = self.call("POST", "/api/connection",
+                                        {"mode": "serial"})
+        finally:
+            tool.status = "idle"
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["connection"]["mode"], "serial")
+
     def test_switch_data_dir_reloads_connection(self):
         other = tempfile.mkdtemp()
         os.makedirs(os.path.join(other, "config"))

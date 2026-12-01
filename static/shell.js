@@ -68,10 +68,9 @@ window.SHELL = (function () {
 
     var foot = el('div', 'sidebar-foot');
 
-    // 连接方式一行放在最上面：ADB 还是 SSH，一眼可见。
+    // 连接方式一行放在最上面：ADB / SSH / 串口，一眼可见。
     // 点击 / Enter / 空格 = 弹菜单选；Shift+点击 = 直接去设置页改细节。
     var connRow = buildStatusRow('connection-status', '连接', 'connection-text', '读取中');
-    connRow.hidden = activeId === 'serial_monitor';
     connRow.classList.add('is-link');
     connRow.tabIndex = 0;
     connRow.setAttribute('role', 'button');
@@ -215,6 +214,15 @@ window.SHELL = (function () {
         tone = 'warn';
         detail = info.error || '还没连上';
       }
+    } else if (info && info.mode === 'serial') {
+      main = info.display || '串口';
+      if (info.online) {
+        tone = 'ok';
+        detail = '串口已连接';
+      } else {
+        tone = 'warn';
+        detail = info.error || '串口未连接';
+      }
     } else if (info) {
       tone = 'idle';
       main = 'ADB';
@@ -224,8 +232,8 @@ window.SHELL = (function () {
     row.setAttribute('data-tone', tone);
     if (text) text.textContent = main;
     row.title = (detail ? detail + '\n' : '') +
-      '点击选择 ADB / SSH。\nShift+点击打开设置页，改地址、端口、密钥等细节。';
-    row.setAttribute('aria-label', '连接方式：' + main + '，点击选择 ADB / SSH');
+      '点击选择 ADB / SSH / 串口。\nShift+点击打开设置页，改地址、端口、密钥等细节。';
+    row.setAttribute('aria-label', '连接方式：' + main + '，点击选择 ADB / SSH / 串口');
   }
 
   /* ---------------- 连接方式选择菜单 ---------------- */
@@ -356,9 +364,18 @@ window.SHELL = (function () {
       }
     );
 
+    var serialSub = '打开串口终端';
+    if (mode === 'serial') {
+      serialSub = online ? '已连接' : ((info && info.error) || '未连接');
+    }
+    addItem('串口', serialSub, mode === 'serial', function () {
+      if (mode === 'serial') { closeToggleMenu(); return; }
+      switchTo('serial');
+    });
+
     menu.appendChild(el('div', 'conn-menu-sep'));
 
-    var more = el('button', 'conn-menu-item conn-menu-more', '⚙ SSH 设置…');
+    var more = el('button', 'conn-menu-item conn-menu-more', '⚙ 连接设置…');
     more.type = 'button';
     more.setAttribute('role', 'menuitem');
     more.addEventListener('click', function () {
@@ -413,7 +430,12 @@ window.SHELL = (function () {
         showMenuError((res && res.error) || '切换失败');
         return;
       }
-      // 切到 SSH 后 always-adb 不再适用：回到当前模式的第一个页面
+      // 切到 SSH 后 always-adb 不再适用；切到串口后当前页大多也不适用：
+      // 统一回到当前模式的第一个页面。串口模式下首页就是串口页。
+      if (mode === 'serial') {
+        location.href = '/';
+        return;
+      }
       if (mode === 'ssh' && activeId === 'always_adb') {
         location.href = '/';
         return;

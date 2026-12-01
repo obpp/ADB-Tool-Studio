@@ -48,6 +48,15 @@ class ConnectionTest(unittest.TestCase):
         self.assertEqual(self.conn.ssh()["host"], "h")
         self.assertEqual(self.conn.ssh()["user"], "u")
 
+    def test_serial_mode_accepted_without_ssh_fields(self):
+        saved = self.conn.save({"mode": "serial", "ssh": {}})
+        self.assertEqual(saved["mode"], connection.MODE_SERIAL)
+        again = connection.Connection(self.tmp)
+        self.assertEqual(again.mode(), connection.MODE_SERIAL)
+        info = again.info()
+        self.assertEqual(info["modeName"], "串口")
+        self.assertEqual(info["display"], "串口")
+
 
 class ReloadRaceTest(unittest.TestCase):
     def setUp(self):

@@ -57,6 +57,29 @@ class SidebarConnectionTest(unittest.TestCase):
         self.assertIn(".conn-menu", css)
 
 
+class SerialModeTest(unittest.TestCase):
+    def test_settings_card_has_serial_tab(self):
+        html = read("static/settings.html")
+        self.assertIn('id="conn-mode-serial"', html)
+        self.assertIn('id="conn-panel-serial"', html)
+        self.assertIn("串口参数在串口页选择", html)
+
+    def test_connection_js_handles_serial(self):
+        js = read("static/connection.js")
+        self.assertIn("'adb', 'ssh', 'serial'", js)
+        self.assertIn("#conn-mode-", js)
+        self.assertIn("#conn-panel-", js)
+
+    def test_sidebar_has_serial_menu_item(self):
+        js = read("static/shell.js")
+        self.assertIn("switchTo('serial')", js)
+        self.assertIn("addItem('串口'", js)
+
+    def test_serial_page_shows_connection_row(self):
+        js = read("static/shell.js")
+        self.assertNotIn("connRow.hidden = activeId === 'serial_monitor'", js)
+
+
 class HiddenAttributeTest(unittest.TestCase):
     def test_hidden_beats_component_display(self):
         # .field { display:flex } 会盖掉浏览器对 [hidden] 的默认 display:none，
