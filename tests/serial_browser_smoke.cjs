@@ -111,6 +111,17 @@ async function main() {
     assert.equal(await operator.locator('#connection-status').isHidden(), true, 'UART is independent of the ADB/SSH selector');
     assert.equal(await operator.locator('#dev-status').isHidden(), true, 'UART does not show unrelated device state');
     assert.equal(await operator.locator('#serial-ports option').count(), 1);
+    await operator.locator('#cfg-baud-preset').selectOption('115200');
+    assert.equal(await operator.locator('#cfg-baud').inputValue(), '115200');
+    await operator.locator('#cfg-baud').fill('123456');
+    assert.equal(await operator.locator('#cfg-baud').evaluate(element => element.checkValidity()), true);
+    await operator.locator('#cfg-baud').fill('49');
+    assert.equal(await operator.locator('#cfg-baud').evaluate(element => element.checkValidity()), false);
+    await operator.locator('#cfg-baud').fill('4000001');
+    assert.equal(await operator.locator('#cfg-baud').evaluate(element => element.checkValidity()), false);
+    await operator.locator('#cfg-baud-preset').selectOption('921600');
+    assert.equal(await operator.locator('#cfg-baud').inputValue(), '921600');
+    assert.equal((await fixture('state')).opens, 0, 'choosing a baud rate never opens the port');
     assert.equal(await operator.locator('#serial-advanced').getAttribute('open'), null);
     assert.equal(await operator.locator('#cfg-dtr, #cfg-rts').count(), 0);
     await operator.locator('#serial-advanced > summary').click();
@@ -120,7 +131,6 @@ async function main() {
     assert.ok((await operator.locator('#serial-format').textContent()).includes('7E2'));
     await operator.locator('#serial-advanced > summary').click();
     await operator.locator('#cfg-port').fill('SIMULATED_PORT');
-    await operator.locator('#cfg-baud').fill('921600');
     await operator.locator('#btn-connect').click();
     await enabled(operator, '#send-text', true);
     await waitText(operator, '中文终端');
@@ -193,6 +203,38 @@ async function main() {
     await operator.setViewportSize({ width: 1440, height: 1000 });
     await operator.locator('.serial-events > summary').click();
     await operator.waitForTimeout(100);
+    const automaticHeight = await operator.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height);
+    const heightGrip = operator.locator('#serial-height-splitter');
+    const heightBox = await heightGrip.boundingBox();
+    const beforeHeight = await fixture('state');
+    await operator.mouse.move(heightBox.x + heightBox.width / 2, heightBox.y + heightBox.height / 2);
+    await operator.mouse.down();
+    await operator.mouse.move(heightBox.x + heightBox.width / 2, heightBox.y + heightBox.height / 2 + 100, { steps: 8 });
+    await operator.mouse.up();
+    await operator.waitForTimeout(100);
+    assert.ok(await operator.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height) > automaticHeight + 90,
+      'terminal can grow vertically while session events remain open');
+    await heightGrip.focus();
+    await operator.keyboard.press('ArrowUp');
+    await operator.waitForTimeout(100);
+    const savedTerminalHeight = await operator.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height);
+    assert.ok(savedTerminalHeight > automaticHeight + 70 && savedTerminalHeight < automaticHeight + 90);
+    await terminalFits(operator);
+    await operator.screenshot({ path: path.join(output, 'serial-terminal-resized.png'), fullPage: true });
+    const layoutProbe = await context.newPage();
+    await layoutProbe.goto(base + 'serial-monitor');
+    await enabled(layoutProbe, '#btn-acquire', true);
+    assert.equal(await layoutProbe.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height), savedTerminalHeight,
+      'a new page restores the chosen terminal height');
+    await layoutProbe.close();
+    assert.deepEqual((await fixture('state')).writes, beforeHeight.writes, 'height changes never send bytes');
+    assert.equal((await fixture('state')).opens, beforeHeight.opens, 'height changes keep the same COM connection');
+    await heightGrip.dblclick();
+    await operator.waitForTimeout(100);
+    assert.equal(await operator.locator('#serial-console').getAttribute('data-terminal-height'), null);
+    assert.equal(await operator.evaluate(() => localStorage.getItem('serial-terminal-height')), null);
+    assert.ok(Math.abs(await operator.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height) - automaticHeight) < 2,
+      'double-click restores automatic height');
     for (let theme = 0; theme < 2; theme++) {
       await operator.locator('#theme').click();
       await operator.waitForTimeout(100);
@@ -202,6 +244,7 @@ async function main() {
     await operator.locator('.serial-events > summary').click();
     await operator.waitForTimeout(100);
     assert.equal(await operator.locator('#cfg-port').isDisabled(), true);
+    assert.equal(await operator.locator('#cfg-baud-preset').isDisabled(), true);
     const originalSession = await operator.locator('#session-id').textContent();
 
     const observer = await context.newPage();
@@ -542,11 +585,19 @@ async function main() {
     await next.locator('#stop-all').click();
     await enabled(next, '#btn-connect', true);
     assert.equal((await fixture('state')).closed[2], true, 'sidebar stop closes the shared connection');
+    await next.locator('#cfg-baud').fill('123456');
+    await next.locator('#btn-connect').click();
+    await enabled(next, '#send-text', true);
+    const customBaud = await (await context.request.get(base + 'api/serial_monitor/state')).json();
+    assert.equal(customBaud.extra.connection.baudrate, 123456, 'a non-preset baud rate is applied unchanged');
+    await next.locator('#btn-disconnect').click();
+    await enabled(next, '#btn-connect', true);
     assert.deepEqual(errors, [], 'no unhandled frontend errors');
     assert.deepEqual(await next.evaluate(() => window.__serialTestErrors), [], 'no window errors');
     console.log(JSON.stringify({ ok: true, checks: ['shared output', 'single connection', 'writer handoff',
       'keyboard input', 'history replay', 'UTF-8 chunks', 'raw export', 'SSE recovery and clipping',
       'compact serial parameters', 'draggable panel width', 'terminal maximize and restore',
+      'draggable terminal height and persistence', 'preset and custom baud rates',
       'desktop/mobile layout', 'persistent literal macro buttons', 'macro ending and shared updates',
       'right-click copy/paste', 'clipboard ownership race', 'native clipboard bridge',
       'page close preserves connection', 'busy port', 'manual reconnect', 'USB unplug', 'stop all'],

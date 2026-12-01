@@ -81,6 +81,73 @@
     requestAnimationFrame(fitTerminal);
   });
 
+  var stage = $('#serial-stage'), heightSplitter = $('#serial-height-splitter');
+  var terminalHeight = null, heightStart = null;
+  try {
+    var savedHeight = Number(localStorage.getItem('serial-terminal-height'));
+    if (savedHeight >= 120 && savedHeight <= 1600) terminalHeight = savedHeight;
+  } catch (e) { /* optional layout preference */ }
+  function updateHeightAria() {
+    heightSplitter.setAttribute('aria-valuemin', matchMedia('(max-width: 760px)').matches ? '440' : '120');
+    heightSplitter.setAttribute('aria-valuemax', '1600');
+    heightSplitter.setAttribute('aria-valuenow', String(Math.round(stage.getBoundingClientRect().height)));
+  }
+  function setTerminalHeight(value, save) {
+    terminalHeight = value === null ? null : Math.max(120, Math.min(1600, value));
+    if (terminalHeight === null) {
+      consolePane.removeAttribute('data-terminal-height');
+      consolePane.style.removeProperty('--serial-terminal-height');
+    } else {
+      var minimum = matchMedia('(max-width: 760px)').matches ? 440 : 120;
+      consolePane.setAttribute('data-terminal-height', '');
+      consolePane.style.setProperty('--serial-terminal-height', Math.max(minimum, terminalHeight) + 'px');
+    }
+    if (save) {
+      try {
+        if (terminalHeight === null) localStorage.removeItem('serial-terminal-height');
+        else localStorage.setItem('serial-terminal-height', String(terminalHeight));
+      } catch (e) { /* optional */ }
+    }
+    updateHeightAria();
+  }
+  function finishHeightResize() {
+    if (!heightStart) return;
+    heightStart = null;
+    document.body.classList.remove('serial-resizing-height');
+    setTerminalHeight(terminalHeight, true);
+  }
+  heightSplitter.addEventListener('pointerdown', function (event) {
+    if (event.button !== 0 || consolePane.classList.contains('is-expanded')) return;
+    event.preventDefault();
+    heightStart = { y: event.clientY, height: stage.getBoundingClientRect().height };
+    heightSplitter.setPointerCapture(event.pointerId);
+    document.body.classList.add('serial-resizing-height');
+  });
+  heightSplitter.addEventListener('pointermove', function (event) {
+    if (heightStart) setTerminalHeight(heightStart.height + event.clientY - heightStart.y, false);
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (event) {
+    heightSplitter.addEventListener(event, finishHeightResize);
+  });
+  heightSplitter.addEventListener('dblclick', function () { setTerminalHeight(null, true); });
+  heightSplitter.addEventListener('keydown', function (event) {
+    var height = stage.getBoundingClientRect().height;
+    var value = { ArrowUp: height - 20, ArrowDown: height + 20, Home: 120, End: 1600 }[event.key];
+    if (value === undefined) return;
+    event.preventDefault(); setTerminalHeight(value, true);
+  });
+  new ResizeObserver(updateHeightAria).observe(stage);
+  window.addEventListener('resize', function () { setTerminalHeight(terminalHeight, false); });
+  setTerminalHeight(terminalHeight, false);
+
+  $('#cfg-baud-preset').addEventListener('change', function () {
+    if (this.disabled || !this.value) return;
+    $('#cfg-baud').value = this.value;
+    this.value = '';
+    $('#cfg-baud').dispatchEvent(new Event('input', { bubbles: true }));
+    $('#cfg-baud').focus();
+  });
+
   function show(message, tone) {
     $('#serial-status').textContent = message;
     $('#serial-status').setAttribute('data-tone', tone || '');
@@ -444,6 +511,7 @@
     $('#terminal').hidden = scripts;
     $('#serial-script-view').hidden = !scripts;
     $('#serial-macros').hidden = scripts;
+    heightSplitter.hidden = scripts;
     $('#serial-terminal-controls').hidden = scripts;
     $('#tab-terminal').setAttribute('aria-selected', String(!scripts));
     $('#tab-scripts').setAttribute('aria-selected', String(scripts));

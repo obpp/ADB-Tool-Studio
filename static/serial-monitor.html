@@ -44,8 +44,7 @@
               <datalist id="serial-ports"></datalist>
               <span id="ports-status" class="hint">正在检测串口…</span>
             </div>
-            <label class="field span-2"><span class="field-label">波特率</span><input id="cfg-baud" type="number" min="50" max="4000000" step="1" list="baud-rates" required></label>
-            <datalist id="baud-rates"><option value="9600"><option value="57600"><option value="115200"><option value="230400"><option value="460800"><option value="921600"><option value="1500000"><option value="2000000"><option value="3000000"></datalist>
+            <div class="field span-2"><label class="field-label" for="cfg-baud">波特率</label><span class="serial-baud-control"><input id="cfg-baud" type="number" min="50" max="4000000" step="1" required><select id="cfg-baud-preset" aria-label="选择常用波特率" title="选择常用波特率，也可在左侧直接输入"><option value="" disabled selected>常用</option><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option><option>1000000</option><option>1500000</option><option>2000000</option><option>3000000</option><option>4000000</option></select></span></div>
             <details id="serial-advanced" class="serial-advanced span-2">
               <summary>更多参数<span id="serial-format" class="hint">8N1 · 无流控</span></summary>
               <div class="serial-advanced-grid">
@@ -74,7 +73,7 @@
       <section id="serial-console" class="pane serial-console-pane">
         <div class="pane-head"><div class="serial-tabs" role="tablist" aria-label="串口工作区"><button id="tab-terminal" class="btn ghost small" type="button" role="tab" aria-selected="true" aria-controls="terminal">共享终端</button><button id="tab-scripts" class="btn ghost small" type="button" role="tab" aria-selected="false" aria-controls="serial-script-view">Shell 脚本</button></div><div class="pane-tools"><button id="btn-clear-terminal" class="btn ghost small" type="button">清屏</button><button id="btn-export" class="btn ghost small" type="button" disabled>导出缓冲</button><button id="btn-maximize-terminal" class="btn ghost small" type="button" aria-pressed="false" title="让终端占满窗口">最大化</button></div></div>
         <div id="serial-script-job" class="serial-script-job" hidden><span id="serial-script-progress" role="status"></span><button id="btn-script-cancel" class="btn danger small" type="button" disabled>停止脚本 · Ctrl+C</button></div>
-        <div class="serial-stage">
+        <div id="serial-stage" class="serial-stage">
         <div id="terminal" class="serial-terminal" role="tabpanel" aria-labelledby="tab-terminal" aria-label="串口终端" title="选中文字后右键复制；没有选区时右键粘贴"><div id="terminal-host" class="serial-terminal-host"></div></div>
         <aside id="serial-macros" class="serial-macro-panel" aria-label="快捷命令宏">
           <div class="serial-macro-heading"><h2 class="pane-title">快捷宏</h2><button id="btn-macro-add" class="btn ghost small" type="button">＋ 新增</button></div>
@@ -90,6 +89,7 @@
           <p class="hint">请先登录板子的 Shell 并取得控制权。脚本在板子上运行，输出显示在共享终端；运行中可在终端回应输入。传输期间暂停手动输入。</p>
         </section>
         </div>
+        <div id="serial-height-splitter" class="serial-height-splitter" role="separator" tabindex="0" aria-label="调整终端高度" aria-orientation="horizontal" aria-controls="serial-stage" title="上下拖动调整终端高度；双击恢复自动布局"><span aria-hidden="true">⋯</span></div>
         <div id="serial-terminal-controls">
         <div class="serial-clipboard-tools"><button id="btn-copy-terminal" class="btn ghost small" type="button">复制选中</button><button id="btn-paste-terminal" class="btn ghost small" type="button" disabled>粘贴</button><span class="hint">选中文字右键复制，空白处右键粘贴；不额外追加回车。</span></div>
         <p id="buffer-status" class="hint serial-buffer-status">连接后点击终端输入；观察窗口只能查看和复制输出。</p>
