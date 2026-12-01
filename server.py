@@ -5,7 +5,7 @@
 所有功能共用一套外壳：左边侧边栏切换功能，右边是当前功能的控制台。
 / 直接进第一个功能，没有单独的总览页。
 
-* 后端：Python 3 标准库（http.server + ThreadingHTTPServer + SSE），零第三方依赖
+* 后端：Python 3 标准库（http.server + ThreadingHTTPServer + SSE），串口功能使用 pySerial
 * 前端：static/ 下的纯 HTML/CSS/JS，无构建步骤
 * 加功能：在 tools/ 下写一个 Tool 子类，再登记到 tools/__init__.py 的 TOOL_CLASSES
 
@@ -19,6 +19,7 @@
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import queue
@@ -354,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
     # 请求体上限。脚本导入是唯一需要大 body 的地方，其余接口都是几百字节。
     MAX_BODY = 2 * 1024 * 1024 + 4096
 
-    def _read_body(self):
+    def _read_body(self, max_length=None):
         """把请求体整个读成 bytes。太大返回 None。
 
         两个都不能省的细节：
@@ -368,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         if length <= 0:
             return b""
-        if length > self.MAX_BODY:
+        if length > (self.MAX_BODY if max_length is None else max_length):
             self.close_connection = True
             return None
         return self.rfile.read(length)
@@ -399,9 +400,29 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------- 路由 ----------------
 
+    def _serial_request_allowed(self, parts):
+        if parts[:2] != ["api", "serial_monitor"]:
+            return True
+        try:
+            host = urlparse("//" + (self.headers.get("Host") or "")).hostname
+            origin = self.headers.get("Origin")
+            local = ipaddress.ip_address(self.client_address[0]).is_loopback
+            allowed = (local and host in ("127.0.0.1", "localhost", "::1") and
+                       (not origin or (urlparse(origin).scheme in ("http", "https") and
+                                       urlparse(origin).netloc == self.headers.get("Host"))))
+        except ValueError:
+            allowed = False
+        if not allowed:
+            self.close_connection = True
+            self._send_json({"ok": False, "error": "串口共享会话仅允许本机同源访问"}, 403)
+            return False
+        return True
+
     def do_GET(self):
         path = urlparse(self.path).path
         parts = [p for p in path.split("/") if p]
+        if not self._serial_request_allowed(parts):
+            return
 
         # 首页 = 当前模式下侧边栏的第一个工具。没有总览页了，打开就直接进
         # 一个通道，免得先看一眼空目录再点一下。按 tool_summaries 取而不是
@@ -588,6 +609,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed_url = urlparse(self.path)
         parts = [p for p in parsed_url.path.split("/") if p]
+        if not self._serial_request_allowed(parts):
+            return
 
         # 页面自身的探针和全局设置，不属于任何工具，所以在按 tool_id
         # 分发之前接走。
@@ -630,7 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             payload, status = uploader(self.rfile, length, query, action)
             return self._send_json(payload, status)
 
-        raw = self._read_body()
+        body_limit = getattr(tool, "body_limit", None)
+        raw = self._read_body(body_limit(action) if body_limit is not None else None)
         if raw is None:
             return self._send_json({"ok": False, "error": "请求体太大"}, 413)
 
@@ -644,6 +668,13 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError):
                 pass
 
+        authorize = getattr(tool, "authorize_api", None)
+        if authorize is not None:
+            denied = authorize(action, data)
+            if denied is not None:
+                payload, status = denied
+                return self._send_json(payload, status)
+
         if action == "start":
             if (tool.id == "always_adb"
                     and connection.current().mode() == connection.MODE_SSH):
@@ -655,7 +686,8 @@ class Handler(BaseHTTPRequestHandler):
                 200 if ok else 409)
 
         if action == "stop":
-            ok, msg = tool.stop()
+            request_stop = getattr(tool, "request_stop", None)
+            ok, msg = request_stop(data) if request_stop is not None else tool.stop()
             return self._send_json(
                 {"ok": ok, "message": msg, "state": tool.snapshot()},
                 200 if ok else 409)
@@ -721,6 +753,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            self.close_connection = True   # SSE 结束后不再读取下一条 HTTP 请求
             tool.unsubscribe(q)
 
     def _sse_event(self, name, data):

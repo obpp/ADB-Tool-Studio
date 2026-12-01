@@ -1,0 +1,4 @@
+interface:
+  display_name: "ADB Tools 共享串口"
+  short_description: "通过本机接口与 ADB Tools 共用串口，观察输出、运行脚本并交接控制权"
+  default_prompt: "使用 $adb-tools-serial 加入 ADB Tools 的共享串口，先查看输出，再按我的任务操作板子。"

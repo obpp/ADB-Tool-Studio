@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""数据目录迁移：把 config/、scripts/、files/、logs/ 复制到新位置。
+"""数据目录迁移：把配置、ADB/串口脚本、文件和日志复制到新位置。
 
 约定：
 
@@ -23,7 +23,7 @@ import apppaths
 
 # 跟着数据目录走的东西。WebView 缓存、临时上传目录不在其中：
 # 前者必须在本机盘，后者在系统临时目录里，本来就不持久。
-MIGRATE_DIRS = ("config", "scripts", "files", "logs")
+MIGRATE_DIRS = ("config", "scripts", "serial_scripts", "files", "logs")
 
 _SKIP_PREFIX = ".part-"
 _SKIP_SUFFIX = ".tmp"
@@ -98,7 +98,7 @@ def validate(target, allow_nested=False):
 
     allow_nested 只给「恢复默认位置」用：自定义目录可能选在默认目录
     下面，也可能反过来把默认目录圈在里面，这时回默认必须放行，
-    否则一次设置就再也回不去了。复制范围固定为四个子目录，不会递归。
+    否则一次设置就再也回不去了。复制范围固定为上述数据子目录。
     """
     raw = str(target or "").strip()
     if not raw:
@@ -139,7 +139,7 @@ def inspect_existing(target):
     found = [name for name in MIGRATE_DIRS
              if os.path.isdir(os.path.join(target, name))]
     if not found:
-        raise MigrateError("这个目录里没有 config/scripts/files/logs，不像是数据目录")
+        raise MigrateError("这个目录里没有 config/scripts/serial_scripts/files/logs，不像是数据目录")
     if not apppaths._can_write(target):
         raise MigrateError("这个目录写不进去：%s" % target)
 

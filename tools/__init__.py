@@ -9,10 +9,11 @@ from tools.push_file import PushFileTool
 from tools.replace_image import ReplaceImageTool
 from tools.script_runner import ScriptRunnerTool
 from tools.ssh_tunnel import SshTunnelTool
+from tools.serial_monitor import SerialMonitorTool
 
 # 侧边栏按这个顺序展示
 TOOL_CLASSES = (AlwaysAdbTool, SshTunnelTool, ScriptRunnerTool, ReplaceImageTool,
-                PushFileTool)
+                PushFileTool, SerialMonitorTool)
 
 __all__ = ["AlwaysAdbTool", "SshTunnelTool", "ScriptRunnerTool",
-           "ReplaceImageTool", "PushFileTool", "TOOL_CLASSES"]
+           "ReplaceImageTool", "PushFileTool", "SerialMonitorTool", "TOOL_CLASSES"]

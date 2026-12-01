@@ -4,6 +4,8 @@ dist/
 
 # 运行时数据：导入的脚本，以及脚本库清单
 scripts/
+!ai-skills/adb-tools-serial/scripts/
+!ai-skills/adb-tools-serial/scripts/serial_client.py
 config/script_runner.scripts.json
 
 # 运行时数据：镜像预设（镜像本身不复制，这里只有路径）
@@ -12,6 +14,7 @@ config/replace_image.presets.json
 
 # 运行时数据：隧道里填过的远程主机和用户名，每台机器不一样
 config/ssh_tunnel.json
+config/connection.json
 
 # 运行时数据：推送文件的 adb 路径、设备、预设里的本机路径
 config/push_file.json
@@ -26,3 +29,9 @@ logs/
 
 # 设计评审时的页面原型（本地生成，不入库）
 .superpowers/
+
+# Serial configuration and captured device output are local runtime data.
+config/serial_monitor.json
+config/serial_monitor.scripts.json
+config/serial_monitor.macros.json
+serial_scripts/

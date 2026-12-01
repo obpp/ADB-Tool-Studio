@@ -47,7 +47,7 @@ echo     OK
 
 echo.
 echo [3/6] 检查依赖 ...
-"%VPY%" -c "import webview, pystray, PIL, PyInstaller" >nul 2>nul
+"%VPY%" -c "import webview, pystray, PIL, PyInstaller, serial" >nul 2>nul
 if errorlevel 1 (
     echo     缺东西，装一下。第一次跑大概一分钟 ...
     "%VPY%" -m pip install -r requirements-desktop.txt pyinstaller

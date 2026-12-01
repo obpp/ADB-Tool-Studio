@@ -3,8 +3,9 @@
 adb 小工具集合：一个 Python 标准库后端 + 一套纯静态页面，浏览器直接打开就能用；
 再套一层 Windows 原生窗口 + 托盘，就能打包成 exe。
 
-功能包括 always-adb、adb 反向隧道、脚本执行、替换镜像、推送文件。网页版和桌面版共用
+功能包括 always-adb、adb 反向隧道、脚本执行、替换镜像、推送文件、串口监控与共享会话。网页版和桌面版共用
 同一份 `server.py` 和 `static/`，`python3 server.py` 照样能跑，不用装桌面依赖。
+串口功能需要 `pyserial>=3.5,<4`；桌面依赖已包含它。终端组件随软件离线打包，不依赖 CDN。
 
 程序里自带一页**使用说明**（`/help`，侧边栏底部那个按钮）：功能卡片从 `/api/tools`
 自动生成，每个功能的「什么时候用 / 怎么用 / 容易踩的坑 / 等价命令」写在 `static/help.js`
@@ -50,6 +51,7 @@ python3 desktop/app.py --minimized     # 直接进托盘，不弹窗
 网页版照旧：
 
 ```bash
+pip install "pyserial>=3.5,<4"           # 需要串口功能时安装；其他网页工具不需要
 python3 server.py                      # 默认 http://127.0.0.1:8765/
 python3 server.py --port 9000 --host 0.0.0.0
 ```
@@ -497,6 +499,14 @@ adb -s <序列号> shell "reboot"
   `adb remount` 失败提示可能需要 `adb disable-verity` 后重启
 - 这个设置跟着参数一起保存，下次打开仍在
 
+### 6. 串口监控与共享会话（`/serial-monitor`）
+
+连接板子串口，支持终端输入、右键复制粘贴、快捷宏、接收日志和 Shell 脚本。
+人和 AI 可同时监控，通过交接控制权轮流发送；服务器也可经 SSH 隧道接入。
+
+使用步骤和通道命令见 **[串口监控 README](docs/serial-monitor/README.md)**；
+AI 操作说明见 [adb-tools-serial 技能](ai-skills/adb-tools-serial/SKILL.md)。
+
 ## 日志过滤
 
 每个页面的日志框上方有一排按钮：`全部` 加上 `命令 / 信息 / 成功 / 警告 / 失败` 五类，
@@ -521,7 +531,7 @@ adb -s <序列号> shell "reboot"
   直接认它当数据目录。切换前会列出里面找到的子目录和文件数；只写指针，
   **不复制、也不修改**那个目录。目录必须已经存在，且至少含有下面一个子目录。
 
-- 数据目录内容：`config/`（参数、预设、清单）、`scripts/`、`files/`（推送文件副本）、`logs/`
+- 数据目录内容：`config/`（参数、预设、清单）、`scripts/`、`serial_scripts/`（串口脚本库）、`files/`（推送文件副本）、`logs/`
 - 指针文件 `data_dir.json` 永远留在**默认**数据目录里；它不跟着搬，否则下次启动就找不到新位置
 - 切换**立即生效**：后端重建工具实例，新配置从新目录读；桌面版的 `app.log` 也会改写到新目录
 - 有工具正在运行 / 停止中时不允许切换，先点侧边栏的「全部停止」
@@ -579,7 +589,7 @@ adb -s <序列号> shell "reboot"
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/` | 一级页面 |
-| GET | `/<page>` | 二级页面，如 `/always-adb`、`/ssh-tunnel`、`/scripts`、`/replace-image`、`/push-file`、`/help`、`/settings` |
+| GET | `/<page>` | 二级页面，如 `/always-adb`、`/ssh-tunnel`、`/scripts`、`/replace-image`、`/push-file`、`/serial-monitor`、`/help`、`/settings` |
 | GET | `/api/tools` | 所有工具的状态摘要（一级页面用） |
 | GET | `/api/settings` | 数据目录现状：当前 / 默认 / 日志实际路径、指针状态、各目录文件统计、正在运行的工具 |
 | POST | `/api/settings/data-dir` | 切换数据目录。默认复制：`path`、`overwrite`；`reset: true` 回默认。使用已有目录：`mode: "adopt"` + `path`，加 `dryRun: true` 只检查并返回预览（不改状态）。有工具在跑时 409；复制时目标有同名文件返回 409 + `conflicts` / `conflictCount` |
@@ -611,6 +621,27 @@ adb -s <序列号> shell "reboot"
 
 工具自己的动作走 `Tool.api()` 这个通用出口（`server.py` 里不用为每个功能加分支），
 返回 `None` 表示不认识这个 action，最后统一落到 404。
+
+串口页面通过 `/api/serial_monitor/clients/join` 获取本窗口凭证，其余写请求携带
+`clientId`、`token` 和 `sessionId`。`ports` 枚举端口，`start` 连接，`stop` 断开，
+`clients/heartbeat` / `rename` / `leave` 管理窗口，`control/acquire` / `release` 交接控制权，
+`input` 发送 Base64 字节（带 `writeId`，最近 256 次成功写入可去重），`output` 按接收序号补齐。
+SSE 在通用事件外增加 `serial`（带序号的原始接收块）和 `serial_tx`（仅发送元数据）。
+令牌仅存在页面内存中，不出现在广播或公共状态里；`config` 通用接口不接受串口参数更新，
+参数随 `start` 一起验证并应用。上述接口为本机页面内部使用，其他工具的接口保持原样。
+
+串口脚本接口同样使用窗口凭证：`scripts/list`、`scripts/get`（`id`）、`scripts/save`
+（`id` 可空、`name`、`content`）、`scripts/delete`（`id`）管理脚本库。`scripts/run`
+携带 `sessionId`、`requestId`（每次有意执行的新编号）、`content` 或 `scriptId`，以及可选的
+`interpreter`、`args`、`remoteDir`、`timeout`；`scripts/cancel` 携带 `sessionId` 和 `jobId`。
+执行/停止都要求当前控制权。任务状态在 `extra.scriptJob` 中推送，包含阶段、字节进度和
+最终 `exitCode`，不广播脚本内容或参数。重复的同一执行请求不会再次启动脚本。
+
+快捷宏接口使用同一窗口凭证：`macros/list` 返回 `{macros,revision}`；`macros/save` 接收
+`id`（新增时为空）、`name`、`content`、`ending`（`none` / `cr` / `lf` / `crlf`）；
+`macros/delete` 接收 `id`。保存只写本机配置，终端点击宏时将内容及选定结尾通过通用
+`input` 接口发送，因此继续受控制权、会话编号和输入请求去重检查。状态只广播
+`extra.macroRevision`，不会把宏正文或窗口令牌塞进公共快照。
 
 文件上传是唯一的例外：`files/upload` / `presets/upload` 在 `server.py` 里赶在 `_read_body()`
 之前接走，直接交给工具的 `upload(rfile, length, query, action)` 边读边写盘 —— 通用那条路

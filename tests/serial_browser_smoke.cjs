@@ -1,0 +1,568 @@
+/* Optional browser smoke test: set PLAYWRIGHT_PATH and SERIAL_BROWSER if needed.
+ * node tests/serial_browser_smoke.cjs
+ * Starts an isolated simulated server; never opens a physical serial port.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+
+async function main() {
+  const root = path.resolve(__dirname, '..');
+  const output = process.env.SERIAL_TEST_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ats-serial-ui-'));
+  fs.mkdirSync(output, { recursive: true });
+  const python = process.env.SERIAL_TEST_PYTHON || path.join(root, '.venv-build', 'Scripts', 'python.exe');
+  const child = spawn(python, ['-m', 'tests.serial_browser_fixture'], { cwd: root, windowsHide: true });
+  let browser, context, base;
+  const errors = [];
+  child.stderr.on('data', data => process.stderr.write(data));
+  try {
+    base = await new Promise((resolve, reject) => {
+      let buffer = '';
+      const timeout = setTimeout(() => reject(new Error('Simulated server did not start')), 10000);
+      child.once('exit', code => reject(new Error('Simulated server exited: ' + code)));
+      child.stdout.on('data', data => {
+        buffer += data.toString();
+        if (buffer.includes('\n')) {
+          clearTimeout(timeout);
+          try { resolve(JSON.parse(buffer.split('\n')[0]).url); } catch (e) { reject(e); }
+        }
+      });
+    });
+    browser = await chromium.launch({ headless: true, executablePath: process.env.SERIAL_BROWSER ||
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' });
+    context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
+    context.setDefaultTimeout(8000);
+    await context.addInitScript(() => {
+      // Isolate clipboard checks from the user's system clipboard.
+      window.__serialClipboard = { text: '', reads: 0, writes: [], deny: false, defer: false };
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        readText: async () => {
+          const clipboard = window.__serialClipboard; clipboard.reads++;
+          if (clipboard.deny) throw new Error('Permission denied');
+          if (clipboard.defer) return new Promise(resolve => { clipboard.resolve = resolve; });
+          return clipboard.text;
+        },
+        writeText: async text => {
+          const clipboard = window.__serialClipboard;
+          if (clipboard.deny) throw new Error('Permission denied');
+          clipboard.text = text; clipboard.writes.push(text);
+        }
+      } });
+      window.__serialTestErrors = [];
+      window.addEventListener('error', event => window.__serialTestErrors.push(event.message));
+      // Observe the real terminal parser without changing production code.
+      let constructor;
+      Object.defineProperty(window, 'Terminal', { configurable: true,
+        get: () => constructor,
+        set: value => { constructor = new Proxy(value, { construct(target, args) {
+          const terminal = Reflect.construct(target, args);
+          window.__serialTestTerminal = terminal;
+          return terminal;
+        } }); }
+      });
+    });
+    context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+    const fixture = async (action, body = {}) => {
+      const response = await context.request.post(base + '__test__/' + action, { data: body });
+      assert.equal(response.status(), 200);
+      return response.json();
+    };
+    const feed = text => fixture('feed', { data: Buffer.from(text).toString('base64') });
+    const waitText = (page, text) => page.waitForFunction(expected => {
+      const terminal = window.__serialTestTerminal;
+      if (!terminal) return false;
+      const buffer = terminal.buffer.active;
+      let content = '';
+      for (let i = 0; i < buffer.length; i++) content += buffer.getLine(i).translateToString(true) + '\n';
+      return content.includes(expected);
+    }, text);
+    const enabled = async (page, id, expected) => {
+      await page.waitForFunction(({ id, expected }) => !document.querySelector(id).disabled === expected,
+                                 { id, expected });
+    };
+    const noOverflow = async page => assert.equal(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth), true, 'page must fit viewport');
+    const terminalFits = async page => {
+      const dimensions = await page.evaluate(() => {
+        const container = document.querySelector('.serial-terminal');
+        const box = container.getBoundingClientRect();
+        const css = getComputedStyle(container);
+        const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
+        return { bottom: screen.bottom, right: screen.right,
+          background: css.backgroundColor,
+          viewportBackground: getComputedStyle(document.querySelector('.xterm-viewport')).backgroundColor,
+          availableBottom: box.bottom - parseFloat(css.borderBottomWidth) - parseFloat(css.paddingBottom),
+          availableRight: box.right - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight) };
+      });
+      assert.ok(dimensions.bottom <= dimensions.availableBottom + 0.5,
+        'last terminal row must remain visible: ' + JSON.stringify(dimensions));
+      assert.ok(dimensions.right <= dimensions.availableRight + 0.5,
+        'last terminal column must remain visible: ' + JSON.stringify(dimensions));
+      assert.equal(dimensions.viewportBackground, dimensions.background,
+        'unused pixels below the last row must match the terminal background');
+    };
+
+    const operator = await context.newPage();
+    await operator.goto(base + 'serial-monitor');
+    await enabled(operator, '#btn-connect', true);
+    assert.equal(await operator.locator('#connection-status').isHidden(), true, 'UART is independent of the ADB/SSH selector');
+    assert.equal(await operator.locator('#dev-status').isHidden(), true, 'UART does not show unrelated device state');
+    assert.equal(await operator.locator('#serial-ports option').count(), 1);
+    assert.equal(await operator.locator('#serial-advanced').getAttribute('open'), null);
+    assert.equal(await operator.locator('#cfg-dtr, #cfg-rts').count(), 0);
+    await operator.locator('#serial-advanced > summary').click();
+    await operator.locator('#cfg-bits').selectOption('7');
+    await operator.locator('#cfg-parity').selectOption('E');
+    await operator.locator('#cfg-stops').selectOption('2');
+    assert.ok((await operator.locator('#serial-format').textContent()).includes('7E2'));
+    await operator.locator('#serial-advanced > summary').click();
+    await operator.locator('#cfg-port').fill('SIMULATED_PORT');
+    await operator.locator('#cfg-baud').fill('921600');
+    await operator.locator('#btn-connect').click();
+    await enabled(operator, '#send-text', true);
+    await waitText(operator, '中文终端');
+    await terminalFits(operator);
+    const connectionConfig = (await context.request.get(base + 'api/serial_monitor/state'));
+    assert.deepEqual(Object.fromEntries(Object.entries((await connectionConfig.json()).extra.connection)
+      .filter(([key]) => ['bytesize', 'parity', 'stopbits'].includes(key))), { bytesize: 7, parity: 'E', stopbits: 2 });
+    for (const viewport of [{ width: 1366, height: 768 }, { width: 1120, height: 840 }, { width: 900, height: 620 },
+                            { width: 1120, height: 620 }, { width: 1440, height: 1000 }]) {
+      await operator.setViewportSize(viewport);
+      await operator.waitForTimeout(100);
+      await terminalFits(operator);
+      const controlLayout = await operator.evaluate(() => {
+        const terminal = document.querySelector('.serial-terminal').getBoundingClientRect();
+        const buffer = document.querySelector('#buffer-status').getBoundingClientRect();
+        const send = document.querySelector('#send-form').getBoundingClientRect();
+        const options = document.querySelector('.serial-input-options').getBoundingClientRect();
+        return terminal.bottom <= buffer.top && buffer.bottom <= send.top && send.bottom <= options.top;
+      });
+      assert.ok(controlLayout, 'terminal and send controls must not overlap at ' + JSON.stringify(viewport));
+      const parameters = await operator.locator('.pane-params').evaluate(element => ({
+        height: element.clientHeight, scrollHeight: element.scrollHeight,
+        width: element.clientWidth, scrollWidth: element.scrollWidth
+      }));
+      if (parameters.scrollHeight > parameters.height + 1 || parameters.scrollWidth > parameters.width + 1) {
+        await operator.screenshot({ path: path.join(output, 'serial-parameters-overflow.png'), fullPage: true });
+      }
+      assert.ok(parameters.scrollHeight <= parameters.height + 1 && parameters.scrollWidth <= parameters.width + 1,
+        'common serial parameters must fit without scrolling at ' + JSON.stringify({ viewport, parameters }));
+    }
+    const beforeLayout = await fixture('state');
+    const widthOf = selector => operator.locator(selector).evaluate(element => element.getBoundingClientRect().width);
+    const splitter = operator.locator('#serial-splitter');
+    const originalWidth = await widthOf('.pane-params');
+    const grip = await splitter.boundingBox();
+    await operator.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await operator.mouse.down();
+    await operator.mouse.move(grip.x + grip.width / 2 + 70, grip.y + grip.height / 2, { steps: 8 });
+    await operator.mouse.up();
+    assert.ok(await widthOf('.pane-params') > originalWidth + 60, 'dragging changes the panel width');
+    await terminalFits(operator);
+    await splitter.focus();
+    await operator.keyboard.press('ArrowLeft');
+    const draggedWidth = await widthOf('.pane-params');
+    assert.ok(draggedWidth < originalWidth + 70 && draggedWidth > originalWidth + 50, 'keyboard resizing works');
+    await splitter.dblclick();
+    assert.equal(await widthOf('.pane-params'), 240, 'double-click restores default width');
+    await splitter.focus();
+    await operator.keyboard.press('ArrowRight');
+    const savedWidth = await widthOf('.pane-params');
+    const normalTerminal = await operator.locator('#terminal').boundingBox();
+    await operator.locator('#btn-maximize-terminal').click();
+    await operator.waitForTimeout(100);
+    const expandedTerminal = await operator.locator('#terminal').boundingBox();
+    assert.ok(expandedTerminal.width > normalTerminal.width + 100 && expandedTerminal.height > normalTerminal.height,
+      'maximizing gives the terminal more width and height');
+    assert.equal(await operator.locator('#btn-maximize-terminal').getAttribute('aria-pressed'), 'true');
+    assert.equal(await operator.locator('.pane-params').evaluate(element => element.inert), true);
+    await terminalFits(operator);
+    await operator.screenshot({ path: path.join(output, 'serial-terminal-maximized.png'), fullPage: true });
+    await operator.locator('#btn-maximize-terminal').click();
+    assert.equal(await operator.locator('.pane-params').evaluate(element => element.inert), false);
+    await operator.waitForTimeout(100);
+    await terminalFits(operator);
+    assert.deepEqual((await fixture('state')).writes, beforeLayout.writes, 'layout controls never send serial data');
+    assert.equal((await fixture('state')).opens, beforeLayout.opens, 'resizing keeps the same physical connection');
+    await operator.setViewportSize({ width: 1366, height: 768 });
+    await operator.waitForTimeout(100);
+    await operator.screenshot({ path: path.join(output, 'serial-compact-1366.png'), fullPage: true });
+    await operator.setViewportSize({ width: 1440, height: 1000 });
+    await operator.locator('.serial-events > summary').click();
+    await operator.waitForTimeout(100);
+    for (let theme = 0; theme < 2; theme++) {
+      await operator.locator('#theme').click();
+      await operator.waitForTimeout(100);
+      await terminalFits(operator);
+    }
+    await terminalFits(operator);
+    await operator.locator('.serial-events > summary').click();
+    await operator.waitForTimeout(100);
+    assert.equal(await operator.locator('#cfg-port').isDisabled(), true);
+    const originalSession = await operator.locator('#session-id').textContent();
+
+    const observer = await context.newPage();
+    await observer.goto(base + 'serial-monitor');
+    await enabled(observer, '#btn-acquire', true);
+    assert.equal(await observer.locator('.pane-params').evaluate(element => element.getBoundingClientRect().width), savedWidth,
+      'a new page restores the saved panel width');
+    await waitText(observer, '中文终端');
+    assert.equal(await observer.locator('#send-text').isDisabled(), true);
+    assert.equal(await observer.locator('#session-id').textContent(), originalSession);
+    await operator.locator('#send-text').fill('status');
+    await operator.locator('#btn-send').click();
+    await waitText(observer, 'status');
+    await waitText(operator, 'status');
+    assert.deepEqual((await fixture('state')).writes[0].map(value => Buffer.from(value, 'base64').toString()), ['status\r']);
+
+    observer.once('dialog', dialog => dialog.accept());
+    await observer.locator('#btn-acquire').click();
+    await enabled(observer, '#send-text', true);
+    await enabled(operator, '#send-text', false);
+    await observer.locator('#send-text').fill('after-takeover');
+    await observer.locator('#btn-send').click();
+    await waitText(operator, 'after-takeover');
+    assert.equal((await fixture('state')).opens, 1);
+    await observer.locator('#btn-release').click();
+    await enabled(observer, '#send-text', false);
+    await operator.locator('#btn-acquire').click();
+    await enabled(operator, '#send-text', true);
+
+    // Real keyboard input follows the same writer gate.
+    await operator.locator('.xterm-helper-textarea').focus();
+    await operator.keyboard.type('pwd');
+    await operator.keyboard.press('Enter');
+    await context.request.get(base + 'api/serial_monitor/state');
+    await operator.waitForFunction(() => document.querySelector('#meta-tx').textContent !== '0 B');
+    let allWrites = (await fixture('state')).writes[0].map(value => Buffer.from(value, 'base64').toString()).join('');
+    if (!allWrites.endsWith('pwd\r')) {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      allWrites = (await fixture('state')).writes[0].map(value => Buffer.from(value, 'base64').toString()).join('');
+    }
+    assert.ok(allWrites.endsWith('pwd\r'), 'terminal keyboard sends ordered bytes');
+
+    // A saved macro is a persistent button that types literal input into this UART.
+    let beforeMacro = (await fixture('state')).writes[0].length;
+    await operator.locator('#btn-macro-add').click();
+    await operator.locator('#serial-macro-content').fill('root');
+    assert.equal(await operator.locator('#serial-macro-ending').inputValue(), 'none');
+    await operator.locator('#btn-macro-save').click();
+    await operator.waitForFunction(() => !document.querySelector('#serial-macro-dialog').open);
+    const rootMacro = operator.locator('.serial-macro-trigger').filter({ hasText: /^root$/ });
+    await rootMacro.waitFor();
+    assert.equal((await fixture('state')).writes[0].length, beforeMacro, 'saving a macro must not send it');
+    await observer.locator('.serial-macro-trigger').filter({ hasText: /^root$/ }).waitFor();
+    assert.equal(await observer.locator('.serial-macro-trigger').first().isDisabled(), true);
+    await rootMacro.click();
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('已发送宏'));
+    assert.equal((await fixture('state')).writes[0].slice(beforeMacro).map(value => Buffer.from(value, 'base64').toString()).join(''), 'root');
+    assert.ok(await operator.evaluate(() => document.activeElement.classList.contains('xterm-helper-textarea')));
+    await operator.keyboard.press('Enter');
+    await operator.waitForTimeout(100);
+    assert.equal((await fixture('state')).writes[0].slice(beforeMacro).map(value => Buffer.from(value, 'base64').toString()).join(''), 'root\r');
+    await operator.locator('#btn-macro-add').click();
+    await operator.locator('#serial-macro-name').fill('查看版本');
+    await operator.locator('#serial-macro-content').fill("printf 'MACRO_READY\\n'");
+    await operator.locator('#serial-macro-ending').selectOption('cr');
+    await operator.locator('#btn-macro-save').click();
+    await operator.waitForFunction(() => !document.querySelector('#serial-macro-dialog').open);
+    beforeMacro = (await fixture('state')).writes[0].length;
+    await operator.locator('.serial-macro-trigger').filter({ hasText: '查看版本' }).click();
+    await waitText(observer, 'MACRO_READY');
+    assert.equal((await fixture('state')).writes[0].slice(beforeMacro).map(value => Buffer.from(value, 'base64').toString()).join(''), "printf 'MACRO_READY\\n'\r");
+    await operator.screenshot({ path: path.join(output, 'serial-macro-buttons.png'), fullPage: true });
+    await operator.getByRole('button', { name: '编辑宏 root', exact: true }).click();
+    await operator.locator('#serial-macro-name').fill('登录用户');
+    await operator.locator('#serial-macro-content').fill('root-user');
+    beforeMacro = (await fixture('state')).writes[0].length;
+    await operator.locator('#btn-macro-save').click();
+    await operator.waitForFunction(() => !document.querySelector('#serial-macro-dialog').open);
+    await observer.locator('.serial-macro-trigger').filter({ hasText: '登录用户' }).waitFor();
+    assert.equal((await fixture('state')).writes[0].length, beforeMacro, 'editing a macro must not send it');
+    await operator.getByRole('button', { name: '编辑宏 查看版本', exact: true }).click();
+    operator.once('dialog', dialog => dialog.accept());
+    await operator.locator('#btn-macro-delete').click();
+    await operator.waitForFunction(() => !document.querySelector('#serial-macro-dialog').open);
+    await observer.waitForFunction(() => document.querySelectorAll('.serial-macro-trigger').length === 1);
+    await operator.reload();
+    await operator.locator('.serial-macro-trigger').filter({ hasText: '登录用户' }).waitFor();
+    assert.equal(await operator.locator('.serial-macro-trigger').first().isDisabled(), true, 'refresh must not bypass controller ownership');
+    operator.once('dialog', dialog => dialog.accept());
+    await operator.locator('#btn-acquire').click();
+    await enabled(operator, '#send-text', true);
+    assert.equal((await fixture('state')).opens, 1);
+
+    // Right-click copies a real mouse selection; empty selection pastes exactly once.
+    const copied = 'RIGHT_CLICK_COPY_TARGET';
+    await feed('\r\n' + copied + '\r\n');
+    await waitText(operator, copied);
+    async function selectWithMouse(page) {
+      const location = await page.evaluate(expected => {
+        const terminal = window.__serialTestTerminal, buffer = terminal.buffer.active;
+        let row = -1;
+        for (let i = 0; i < buffer.length; i++) if (buffer.getLine(i).translateToString(true) === expected) row = i;
+        const box = document.querySelector('.xterm-screen').getBoundingClientRect();
+        return { x: box.left, y: box.top + (row - buffer.viewportY + 0.5) * box.height / terminal.rows,
+                 cell: box.width / terminal.cols };
+      }, copied);
+      await page.mouse.move(location.x + 0.2 * location.cell, location.y);
+      await page.mouse.down();
+      await page.mouse.move(location.x + (copied.length + 0.2) * location.cell, location.y, { steps: 8 });
+      await page.mouse.up();
+      assert.equal(await page.evaluate(() => window.__serialTestTerminal.getSelection()), copied);
+    }
+    let beforeClipboard = (await fixture('state')).writes[0].length;
+    await selectWithMouse(operator);
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(text => window.__serialClipboard.text === text && !window.__serialTestTerminal.hasSelection(), copied);
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard, 'copy must not send serial bytes');
+    const pasteText = "printf 'RIGHT_PASTE中文\\n'";
+    await operator.evaluate(text => { window.__serialClipboard.text = text; }, pasteText);
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(() => !document.querySelector('#btn-paste-terminal').disabled);
+    await operator.waitForTimeout(100);
+    assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''), pasteText,
+                 'right-click paste must not append Enter or duplicate the text');
+    await operator.locator('#btn-enter').click();
+    await waitText(observer, 'RIGHT_PASTE中文');
+    const multiLinePaste = "printf 'MULTI_PASTE_ONE\\n'\r\nprintf 'MULTI_PASTE_TWO\\n'\n";
+    beforeClipboard = (await fixture('state')).writes[0].length;
+    await operator.evaluate(text => { window.__serialClipboard.text = text; }, multiLinePaste);
+    await operator.locator('#btn-paste-terminal').click();
+    await waitText(observer, 'MULTI_PASTE_TWO');
+    assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''),
+                 multiLinePaste.replace(/\r?\n/g, '\r'), 'pasted newlines must be normalized once');
+    await waitText(observer, copied);
+    beforeClipboard = (await fixture('state')).writes[0].length;
+    await selectWithMouse(observer);
+    await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await observer.waitForFunction(text => window.__serialClipboard.text === text && !window.__serialTestTerminal.hasSelection(), copied);
+    const observerReads = await observer.evaluate(() => window.__serialClipboard.reads);
+    await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    assert.equal(await observer.evaluate(() => window.__serialClipboard.reads), observerReads, 'observer must not read clipboard to paste');
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
+    await operator.evaluate(() => { window.__serialClipboard.text = ''; });
+    await operator.locator('#btn-paste-terminal').click();
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('没有文本'));
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
+    await operator.evaluate(() => { window.__serialClipboard.deny = true; });
+    await operator.locator('#btn-paste-terminal').click();
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('Ctrl+V'));
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
+    await operator.evaluate(() => { window.__serialClipboard.deny = false; window.__serialClipboard.defer = true; });
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(() => typeof window.__serialClipboard.resolve === 'function');
+    observer.once('dialog', dialog => dialog.accept());
+    await observer.locator('#btn-acquire').click();
+    await enabled(operator, '#send-text', false);
+    await operator.evaluate(() => { window.__serialClipboard.defer = false; window.__serialClipboard.resolve('STALE_PASTE_MUST_NOT_SEND'); });
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('未粘贴'));
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
+    await observer.locator('#btn-release').click();
+    await operator.locator('#btn-acquire').click();
+    await enabled(operator, '#send-text', true);
+
+    // Exercise the desktop bridge route without reading the Windows clipboard.
+    await operator.evaluate(() => {
+      window.__nativeClipboard = { text: "printf 'NATIVE_PASTE_RESULT\\n'", reads: 0, writes: [] };
+      window.pywebview = { api: {
+        read_clipboard: async () => { window.__nativeClipboard.reads++; return { ok: true, text: window.__nativeClipboard.text }; },
+        write_clipboard: async text => { window.__nativeClipboard.text = text; window.__nativeClipboard.writes.push(text); return { ok: true }; }
+      } };
+    });
+    await operator.locator('#btn-paste-terminal').click();
+    await operator.waitForTimeout(100);
+    assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''), "printf 'NATIVE_PASTE_RESULT\\n'");
+    await operator.locator('#btn-enter').click();
+    await waitText(observer, 'NATIVE_PASTE_RESULT');
+    await selectWithMouse(operator);
+    await operator.locator('#btn-copy-terminal').click();
+    await operator.waitForFunction(text => window.__nativeClipboard.text === text, copied);
+    await operator.evaluate(() => { delete window.pywebview; });
+
+    // Preserve bracketed paste when the board's terminal enables it.
+    await feed('\x1b[?2004h');
+    await operator.waitForFunction(() => window.__serialTestTerminal.modes.bracketedPasteMode);
+    beforeClipboard = (await fixture('state')).writes[0].length;
+    await operator.evaluate(() => { window.__serialClipboard.text = '# bracket A\r\n# bracket B\n'; });
+    await operator.locator('#btn-paste-terminal').click();
+    await operator.waitForTimeout(100);
+    assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''),
+                 '\x1b[200~# bracket A\r# bracket B\r\x1b[201~');
+    await feed('\x1b[?2004l');
+    await operator.waitForFunction(() => !window.__serialTestTerminal.modes.bracketedPasteMode);
+    await operator.locator('#btn-enter').click();
+
+    if (process.env.SERIAL_TEST_SHELL) {
+      const device = await fixture('state');
+      const source = '#!/bin/sh\nreport() { printf "BROWSER-SCRIPT:%s 中文\\n" "$1"; }\n' +
+        '# ' + 'long source '.repeat(600) + '\nfor i in 1 2 3; do report "$i"; done\n';
+      await operator.locator('#tab-scripts').click();
+      await operator.locator('#serial-script-name').fill('自定义脚本.any');
+      await operator.locator('#serial-script-content').fill(source);
+      await operator.locator('#serial-script-directory').fill(device.scriptDirectory);
+      await operator.locator('#btn-script-save').click();
+      await operator.waitForFunction(() => document.querySelector('#serial-script-editor-status').textContent.includes('已保存'));
+      await operator.screenshot({ path: path.join(output, 'serial-script-editor.png'), fullPage: true });
+      await operator.setViewportSize({ width: 390, height: 844 });
+      await operator.locator('#serial-script-content').scrollIntoViewIfNeeded();
+      await noOverflow(operator);
+      assert.ok(await operator.evaluate(() =>
+        document.querySelector('#serial-script-content').getBoundingClientRect().bottom <=
+        document.querySelector('.serial-script-options').getBoundingClientRect().top), 'mobile script controls must not overlap');
+      await operator.screenshot({ path: path.join(output, 'serial-script-mobile.png'), fullPage: true });
+      await operator.setViewportSize({ width: 1440, height: 1000 });
+      await operator.locator('#btn-script-run').click();
+      await waitText(observer, 'BROWSER-SCRIPT:3 中文');
+      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'completed');
+      assert.ok((await operator.locator('#serial-script-progress').textContent()).includes('退出码 0'));
+      await terminalFits(operator);
+      assert.equal((await fixture('state')).opens, 1);
+      await observer.locator('#tab-scripts').click();
+      assert.equal(await observer.locator('#btn-script-run').isDisabled(), true);
+      await observer.locator('#tab-terminal').click();
+      await operator.locator('#tab-scripts').click();
+      await operator.locator('#serial-script-content').fill('printf "FAILED_SCRIPT_RESULT\\n"\nexit 9\n');
+      await operator.locator('#btn-script-run').click();
+      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'failed');
+      assert.ok((await operator.locator('#serial-script-progress').textContent()).includes('退出码 9'));
+      await operator.locator('#tab-scripts').click();
+      await operator.locator('#serial-script-files').setInputFiles({ name: '导入脚本.custom', mimeType: 'text/plain',
+        buffer: Buffer.from('\ufeff#!/bin/sh\r\nprintf "IMPORTED_SCRIPT_RESULT\\n"\r\n') });
+      await operator.waitForFunction(() => document.querySelector('#serial-script-editor-status').textContent.includes('已导入'));
+      assert.equal(await operator.locator('#serial-script-library option').count(), 3);
+      assert.equal((await operator.locator('#serial-script-content').inputValue()).includes('\r'), false);
+      await operator.locator('#btn-script-run').click();
+      await waitText(observer, 'IMPORTED_SCRIPT_RESULT');
+      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'completed');
+      await operator.screenshot({ path: path.join(output, 'serial-script-result.png'), fullPage: true });
+      await operator.reload();
+      await operator.locator('#tab-scripts').click();
+      await operator.waitForFunction(() => document.querySelectorAll('#serial-script-library option').length === 3);
+      assert.equal(await operator.locator('#send-text').isDisabled(), true, 'refresh joins as observer while the backend persists');
+      await operator.locator('#tab-terminal').click();
+    }
+
+    // A replayed terminal query must never become a fresh serial write.
+    await operator.close();
+    const beforeReplay = (await fixture('state')).writes[0].length;
+    await feed('\r\nreplay-marker\x1b[6n\r\n');
+    await observer.reload();
+    await waitText(observer, 'replay-marker');
+    assert.equal((await fixture('state')).writes[0].length, beforeReplay);
+    assert.equal((await fixture('state')).opens, 1);
+    observer.once('dialog', dialog => dialog.accept());
+    await observer.locator('#btn-acquire').click();
+    await enabled(observer, '#send-text', true);
+
+    // Preserve split multibyte output through the actual terminal parser.
+    const chinese = Buffer.from('跨块中文验证');
+    await fixture('feed', { data: chinese.subarray(0, 1).toString('base64') });
+    await fixture('feed', { data: chinese.subarray(1).toString('base64') });
+    await waitText(observer, '跨块中文验证');
+    const downloadEvent = observer.waitForEvent('download');
+    await observer.locator('#btn-export').click();
+    const download = await downloadEvent;
+    const exported = path.join(output, download.suggestedFilename());
+    await download.saveAs(exported);
+    assert.ok(fs.readFileSync(exported).includes(chinese));
+
+    // Drop the SSE network connection and force enough output to trim history.
+    await context.setOffline(true);
+    await fixture('feed', { data: Buffer.from('\r\n' + 'history line\r\n'.repeat(23000) + 'gap-marker\r\n').toString('base64') });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await context.setOffline(false);
+    await waitText(observer, 'gap-marker');
+    await observer.waitForFunction(() => document.querySelector('#buffer-status').textContent.includes('截断'));
+    assert.equal((await fixture('state')).opens, 1);
+    await noOverflow(observer);
+    await observer.locator('.pane-params').evaluate(element => { element.scrollTop = 0; });
+    await observer.screenshot({ path: path.join(output, 'serial-desktop.png'), fullPage: true });
+    await observer.setViewportSize({ width: 390, height: 844 });
+    await noOverflow(observer);
+    assert.equal(await observer.evaluate(() => {
+      const parameters = document.querySelector('.pane-params').getBoundingClientRect();
+      const console = document.querySelector('.serial-console-pane').getBoundingClientRect();
+      return console.top >= parameters.bottom;
+    }), true, 'mobile panels must stack without overlap');
+    await observer.locator('#terminal').scrollIntoViewIfNeeded();
+    await observer.waitForTimeout(250);
+    fs.writeFileSync(path.join(output, 'mobile-metrics.json'), JSON.stringify(await observer.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      elements: ['.app', '.main', '.serial-workspace', '.pane-params', '.serial-console-pane', '#terminal', '.xterm-screen'].map(selector => {
+        const rectangle = document.querySelector(selector).getBoundingClientRect();
+        return { selector, top: rectangle.top, height: rectangle.height, scrollHeight: document.querySelector(selector).scrollHeight };
+      })
+    })), null, 2));
+    assert.equal(await observer.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true,
+                 'mobile scrolling stays inside the workspace');
+    await observer.screenshot({ path: path.join(output, 'serial-mobile-terminal.png'), fullPage: true });
+    await observer.locator('#btn-maximize-terminal').click();
+    await observer.waitForTimeout(100);
+    await noOverflow(observer);
+    await terminalFits(observer);
+    await observer.locator('#btn-maximize-terminal').click();
+    await observer.locator('#cfg-port').scrollIntoViewIfNeeded();
+    await observer.screenshot({ path: path.join(output, 'serial-mobile.png'), fullPage: true });
+    await observer.setViewportSize({ width: 1440, height: 1000 });
+    assert.deepEqual(await observer.evaluate(() => window.__serialTestErrors), [], 'no resize errors');
+
+    // Closing a controlling page leaves the hardware alive for another viewer.
+    const next = await context.newPage();
+    await next.goto(base + 'serial-monitor');
+    await waitText(next, 'gap-marker');
+    await observer.close();
+    assert.equal((await fixture('state')).closed[0], false);
+    next.once('dialog', dialog => dialog.accept());
+    await next.locator('#btn-acquire').click();
+    await enabled(next, '#send-text', true);
+    await next.locator('#btn-disconnect').click();
+    await enabled(next, '#btn-connect', true);
+    assert.equal((await fixture('state')).closed[0], true);
+
+    await next.locator('#cfg-port').fill('BUSY_PORT');
+    await next.locator('#btn-connect').click();
+    await next.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('被占用'));
+    await enabled(next, '#btn-connect', true);
+    await next.screenshot({ path: path.join(output, 'serial-port-busy.png'), fullPage: true });
+    await next.locator('#cfg-port').fill('SIMULATED_PORT');
+    await next.locator('#btn-connect').click();
+    await enabled(next, '#send-text', true);
+    assert.notEqual(await next.locator('#session-id').textContent(), originalSession);
+    await fixture('unplug');
+    await next.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('USB unplug'));
+    await enabled(next, '#send-text', false);
+    assert.equal((await fixture('state')).opens, 2);
+    await next.locator('#btn-connect').click();
+    await enabled(next, '#send-text', true);
+    await next.waitForFunction(() => document.querySelector('.chan-meta').textContent.includes('运行'));
+    await next.locator('#stop-all').click();
+    await enabled(next, '#btn-connect', true);
+    assert.equal((await fixture('state')).closed[2], true, 'sidebar stop closes the shared connection');
+    assert.deepEqual(errors, [], 'no unhandled frontend errors');
+    assert.deepEqual(await next.evaluate(() => window.__serialTestErrors), [], 'no window errors');
+    console.log(JSON.stringify({ ok: true, checks: ['shared output', 'single connection', 'writer handoff',
+      'keyboard input', 'history replay', 'UTF-8 chunks', 'raw export', 'SSE recovery and clipping',
+      'compact serial parameters', 'draggable panel width', 'terminal maximize and restore',
+      'desktop/mobile layout', 'persistent literal macro buttons', 'macro ending and shared updates',
+      'right-click copy/paste', 'clipboard ownership race', 'native clipboard bridge',
+      'page close preserves connection', 'busy port', 'manual reconnect', 'USB unplug', 'stop all'],
+      serialScripts: !!process.env.SERIAL_TEST_SHELL, artifacts: output }));
+  } finally {
+    if (context) {
+      await context.setOffline(false).catch(() => {});
+      if (base) await context.request.post(base + '__test__/shutdown', { data: {} }).catch(() => {});
+    }
+    if (browser) await browser.close();
+    if (child.exitCode === null) {
+      await Promise.race([new Promise(resolve => child.once('exit', resolve)),
+                         new Promise(resolve => setTimeout(resolve, 3000))]);
+      if (child.exitCode === null) child.kill();
+    }
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

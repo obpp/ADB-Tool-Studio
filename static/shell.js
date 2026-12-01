@@ -71,6 +71,7 @@ window.SHELL = (function () {
     // 连接方式一行放在最上面：ADB 还是 SSH，一眼可见。
     // 点击 / Enter / 空格 = 弹菜单选；Shift+点击 = 直接去设置页改细节。
     var connRow = buildStatusRow('connection-status', '连接', 'connection-text', '读取中');
+    connRow.hidden = activeId === 'serial_monitor';
     connRow.classList.add('is-link');
     connRow.tabIndex = 0;
     connRow.setAttribute('role', 'button');
@@ -131,7 +132,20 @@ window.SHELL = (function () {
       if (!ids.length) return;
       stopAll.disabled = true;
       Promise.all(ids.map(function (id) {
-        return ADB.postJSON('/api/' + id + '/stop', {});
+        if (id !== 'serial_monitor') return ADB.postJSON('/api/' + id + '/stop', {});
+        // 全部停止是显式的总停止操作。使用临时参与者走同一套控制权校验，
+        // 不给普通 stop 接口留下无需凭证的旁路。
+        var actor;
+        return ADB.postJSON('/api/serial_monitor/clients/join', { name: '全部停止' }).then(function (data) {
+          if (!data.ok) throw new Error(data.error || '无法停止串口');
+          actor = { clientId: data.clientId, token: data.token, sessionId: data.state.extra.sessionId };
+          return ADB.postJSON('/api/serial_monitor/control/acquire', Object.assign({ force: true }, actor));
+        }).then(function (data) {
+          if (!data.ok) throw new Error(data.error || '无法取得串口控制权');
+          return ADB.postJSON('/api/serial_monitor/stop', actor);
+        }).finally(function () {
+          if (actor) return ADB.postJSON('/api/serial_monitor/clients/leave', actor).catch(function () {});
+        });
       })).then(refresh, refresh).then(function () { stopAll.disabled = false; });
     });
   }
@@ -414,6 +428,12 @@ window.SHELL = (function () {
   function renderDevice() {
     var row = $('#dev-status');
     if (!row) return;
+
+    // UART 会话独立于全局 ADB / SSH 设备，不能显示另一块板子的在线状态。
+    if (activeId === 'serial_monitor') {
+      row.hidden = true;
+      return;
+    }
 
     // SSH 模式没有 adb 设备列表：这一行改成通道状态
     if (connectionInfo && connectionInfo.mode === 'ssh') {
