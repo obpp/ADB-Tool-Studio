@@ -32,7 +32,7 @@ if not exist ".venv-build\Scripts\python.exe" (
 set "VPY=.venv-build\Scripts\python.exe"
 set "VPYW=.venv-build\Scripts\pythonw.exe"
 
-"%VPY%" -c "import webview, pystray" >nul 2>nul
+"%VPY%" -c "import webview, pystray, serial" >nul 2>nul
 if errorlevel 1 (
     echo [准备] 装桌面依赖 ...
     "%VPY%" -m pip install -r requirements-desktop.txt

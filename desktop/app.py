@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import traceback
+from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -146,6 +147,49 @@ class PageApi(object):
     所以**别往上面挂窗口、GUI 之类的引用** —— 它会把整个对象树摸一遍，
     碰到 .NET 控件属性就可能把进程带崩。窗口从 webview.windows 里现取。
     """
+
+    def __init__(self, origin=""):
+        self._origin = origin
+
+    def _clipboard(self, action, text=None):
+        """Use the existing WinForms STA thread; never expose clipboard via HTTP."""
+        if action == "write" and (not isinstance(text, str) or not text or len(text) > 1000000):
+            return {"ok": False, "error": "复制内容为空或过长，请重新选择文本"}
+        try:
+            import webview
+            if sys.platform != "win32" or not webview.windows:
+                return {"ok": False, "error": "本机剪贴板桥不可用"}
+            window = webview.windows[0]
+            current = urlparse(window.get_current_url() or "")
+            expected = urlparse(self._origin)
+            if (not expected.netloc or current.scheme != expected.scheme or current.netloc != expected.netloc
+                    or current.path.rstrip("/") not in ("/serial-monitor", "/static/serial-monitor.html")):
+                return {"ok": False, "error": "剪贴板仅供本机串口终端页面使用"}
+            from System import Action
+            from System.Windows.Forms import Clipboard, TextDataFormat
+            result = []
+
+            def perform():
+                try:
+                    if action == "read":
+                        value = Clipboard.GetText(TextDataFormat.UnicodeText)
+                        result.append({"ok": True, "text": str(value or "")})
+                    else:
+                        Clipboard.SetText(text, TextDataFormat.UnicodeText)
+                        result.append({"ok": True})
+                except Exception:
+                    result.append({"ok": False, "error": "剪贴板暂时不可用，请稍后重试"})
+
+            window.native.Invoke(Action(perform))
+            return result[0] if result else {"ok": False, "error": "剪贴板暂时不可用"}
+        except Exception:
+            return {"ok": False, "error": "本机剪贴板不可用，请使用键盘复制粘贴"}
+
+    def read_clipboard(self):
+        return self._clipboard("read")
+
+    def write_clipboard(self, text):
+        return self._clipboard("write", text)
 
     def pick_image(self, directory=""):
         """弹系统的选文件对话框，返回选中的完整路径；用户取消返回 None。"""
@@ -411,7 +455,7 @@ class DesktopApp(object):
         # 开机自启时不弹窗；但没有托盘的话缩进去就再也叫不出来了
         hidden = self.start_minimized and self.tray.available
 
-        page_api = PageApi()
+        page_api = PageApi(self.httpd.url)
         try:
             self.window = webview.create_window(
                 APP_TITLE,

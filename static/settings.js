@@ -24,6 +24,7 @@
   var DIR_LABEL = {
     config: '配置与预设',
     scripts: '脚本',
+    serial_scripts: '串口脚本',
     files: '推送文件副本',
     logs: '日志'
   };

@@ -37,6 +37,7 @@ def _install(dirpath, name, source):
     if os.name == "nt":
         with open(path + ".bat", "w", encoding="ascii") as fp:
             fp.write('@echo off\r\n"%s" "%s" %%*\r\n' % (sys.executable, path))
+        return path + ".bat"
     return path
 
 
