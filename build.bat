@@ -24,6 +24,7 @@ set "CLEAN="
 set "MYADB_ONEFILE=1"
 if /i "%~1"=="clean" set "CLEAN=--clean"
 if /i "%~1"=="dir"   set "MYADB_ONEFILE=0"
+set "COPY_OK=0"
 
 echo.
 echo [1/6] 找个能用的 Python ...
@@ -71,6 +72,9 @@ echo [6/6] 打包（输出 dist\）...
 "%VPY%" -m PyInstaller build.spec --noconfirm %CLEAN%
 if errorlevel 1 goto :fail
 
+echo 拷贝产物到 E:\zhangshijin ...
+call :copyout
+
 echo.
 echo ===========================================================================
 if "%MYADB_ONEFILE%"=="1" (
@@ -78,6 +82,7 @@ if "%MYADB_ONEFILE%"=="1" (
 ) else (
     echo  完成： dist\ADB-Tool-Studio\ADB-Tool-Studio.exe
 )
+if "%COPY_OK%"=="1" echo  已拷贝到 E:\zhangshijin
 echo.
 echo  下一步：
 echo    1. 双击它，试试窗口能不能开
@@ -126,6 +131,33 @@ if exist "%~1" (
 ) else (
     echo     清掉了旧的 %~1
 )
+exit /b 0
+
+
+:copyout
+REM 把编译产物复制到 E:\zhangshijin。只覆盖同名文件，不删目标里已有的配置和日志。
+if not exist "E:\zhangshijin" mkdir "E:\zhangshijin" >nul 2>nul
+if not exist "E:\zhangshijin" goto :copywarnmissing
+if "%MYADB_ONEFILE%"=="1" goto :copyone
+xcopy "dist\ADB-Tool-Studio" "E:\zhangshijin\ADB-Tool-Studio\" /E /I /Y >nul
+if errorlevel 1 goto :copyfail
+echo     已拷贝：E:\zhangshijin\ADB-Tool-Studio\
+set "COPY_OK=1"
+exit /b 0
+
+:copyone
+copy /Y "dist\ADB-Tool-Studio.exe" "E:\zhangshijin\ADB-Tool-Studio.exe" >nul
+if errorlevel 1 goto :copyfail
+echo     已拷贝：E:\zhangshijin\ADB-Tool-Studio.exe
+set "COPY_OK=1"
+exit /b 0
+
+:copyfail
+echo     [警告] 拷贝失败。如果目标里的 ADB-Tool-Studio.exe 正在运行，先退出再试；产物仍在 dist\ 下。
+exit /b 0
+
+:copywarnmissing
+echo     [警告] E:\zhangshijin 不存在，也建不出来，跳过拷贝。
 exit /b 0
 
 

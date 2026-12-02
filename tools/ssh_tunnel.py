@@ -302,6 +302,15 @@ class SshTunnelTool(Tool):
 
     # ---------------- 主循环 ----------------
 
+    def connected_hint(self, cfg, target, ssh_mode):
+        """ssh 起来后补一句「远程该做什么」；子类可以换成别的目标说明。"""
+        if ssh_mode:
+            self.log("info", "在 %s 上用 ssh 连 127.0.0.1:%d 就能连到开发板"
+                     % (cfg["host"], target["remotePort"]))
+        else:
+            self.log("info", "现在在 %s 上直接敲 `adb devices`，就能看到接在这台机器上的设备"
+                     % cfg["host"])
+
     def run_loop(self):
         cfg = dict(self.config)
         delay = 0.0
@@ -357,12 +366,7 @@ class SshTunnelTool(Tool):
             self.set_status(STATUS_RUNNING)
             self.log("ok", "ssh 已启动（pid %s）：%s → %s"
                      % (proc.pid, self.remote_spec(cfg), self.local_spec(cfg)))
-            if ssh_mode:
-                self.log("info", "在 %s 上用 ssh 连 127.0.0.1:%d 就能连到开发板"
-                         % (cfg["host"], target["remotePort"]))
-            else:
-                self.log("info", "现在在 %s 上直接敲 `adb devices`，就能看到接在这台机器上的设备"
-                         % cfg["host"])
+            self.connected_hint(cfg, target, ssh_mode)
 
             reader = threading.Thread(target=self._pump, args=(proc,), name="ssh-out")
             reader.daemon = True

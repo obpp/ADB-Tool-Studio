@@ -1,7 +1,17 @@
 body[data-tool="serial_monitor"] .nameplate { padding: 12px 20px 10px; }
 body[data-tool="serial_monitor"] .nameplate-desc { display: none; }
-body[data-tool="serial_monitor"] .readout { margin-top: 7px; }
-body[data-tool="serial_monitor"] .actions { margin-top: 8px; }
+body[data-tool="serial_monitor"] .nameplate-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+body[data-tool="serial_monitor"] .nameplate-line h1 { font-size: 18px; }
+body[data-tool="serial_monitor"] .nameplate-line .badge { flex: none; }
+body[data-tool="serial_monitor"] .nameplate-line .actions { margin: 0 0 0 auto; }
+body[data-tool="serial_monitor"] .plate-sep { color: var(--ink-3); }
+body[data-tool="serial_monitor"] .plate-meta,
+body[data-tool="serial_monitor"] .plate-uptime {
+  font-family: var(--mono); font-size: 12px; color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+body[data-tool="serial_monitor"] .plate-meta:empty,
+body[data-tool="serial_monitor"] .plate-sep:empty { display: none; }
 body[data-tool="serial_monitor"] .rule { flex-shrink: 0; margin: 0 20px; }
 .serial-workspace { grid-template-columns: var(--serial-params-width, 240px) 8px minmax(0, 1fr); gap: 8px; padding: 12px 20px 14px; }
 .serial-workspace > .pane-params { overflow-x: hidden; }
@@ -16,7 +26,6 @@ body[data-tool="serial_monitor"] .rule { flex-shrink: 0; margin: 0 20px; }
 .serial-workspace .pane-params input, .serial-workspace .pane-params select { padding: 5px 7px; }
 .serial-advanced > summary, .serial-session-details > summary { cursor: pointer; color: var(--ink-2); font-size: 11.5px; padding: 4px 0; }
 .serial-advanced > summary .hint { margin-left: 8px; font-size: 10px; }
-.serial-advanced-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 6px; padding-top: 7px; }
 .serial-session-details { margin-top: 9px; }
 .serial-splitter { position: relative; cursor: col-resize; touch-action: none; border-radius: var(--radius); }
 .serial-splitter::before { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--rule); }
@@ -28,7 +37,6 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
 .serial-status { margin: 6px 0 0; min-height: 18px; color: var(--ink-2); }
 .serial-status[data-tone="error"] { color: var(--crit-ink); }
 .serial-status[data-tone="ok"] { color: var(--good-ink); }
-.serial-checks, .serial-buttons, .serial-input-options { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .serial-control { margin: 8px 0; padding: 6px 8px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--rule); background: var(--sunk); }
 .serial-control[data-owner="self"] { border-left: 3px solid var(--good); color: var(--good-ink); }
 .serial-details { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 7px; margin: 14px 0 8px; font-size: 11px; }
@@ -53,15 +61,10 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
 .serial-terminal-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .serial-terminal .xterm { height: 100%; }
 .serial-terminal .xterm-viewport { scrollbar-width: thin; background-color: var(--sunk); }
-.serial-buffer-status { min-height: 18px; margin: 7px 0; }
 .serial-send { display: flex; gap: 7px; }
 .serial-send input { min-width: 0; flex: 1; font-family: var(--mono); }
 .serial-send input[type="password"] { font: inherit; font-family: var(--mono); font-size: 12.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 6px 9px; }
 .serial-send select { width: 108px; }
-.serial-input-options { margin-top: 8px; font-size: 11px; }
-.serial-input-options .hint { margin: 0; }
-.serial-clipboard-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 8px; }
-.serial-clipboard-tools .hint { margin: 0; }
 .serial-events { flex: none; margin-top: 12px; border-top: 1px solid var(--rule); }
 .serial-events > summary { padding: 7px 0; cursor: pointer; color: var(--ink-2); }
 .serial-events .log { height: 140px; min-height: 0; }
@@ -121,3 +124,32 @@ body.serial-resizing-height { cursor: ns-resize; user-select: none; }
   .serial-send input { flex-basis: 100%; }
 }
 .serial-console-pane.is-expanded { position: fixed; inset: 10px; z-index: 50; height: auto; min-height: 0; padding: 14px; background: var(--surface); box-shadow: 0 0 0 12px var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); }
+
+/* ---------------- 会话预设 ---------------- */
+.serial-preset-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
+.serial-preset-list > .hint { margin: 2px 0; }
+.serial-preset-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 7px 8px; cursor: pointer; text-align: left;
+  border: 1px solid var(--rule-2); border-left: 2px solid transparent; border-radius: var(--radius); background: var(--surface); }
+.serial-preset-item:hover { background: var(--rule-2); }
+.serial-preset-item.is-active { border-left-color: var(--accent); background: var(--sunk); }
+.serial-preset-item .preset-name { font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.serial-preset-item .preset-target { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.serial-preset-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.serial-preset-actions .btn { flex: 1 1 auto; }
+.serial-preset-dialog { width: min(420px, calc(100vw - 32px)); }
+
+/* ---------------- 参数区：更多参数直接展开 ---------------- */
+.serial-advanced-inline { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.serial-format-hint { display: block; margin-top: -2px; }
+.serial-connect-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.serial-connect-actions .btn { flex: 0 0 auto; }
+
+/* ---------------- 终端下方：命令条 + 遥测行 ---------------- */
+.serial-command-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.serial-command-bar .serial-send { flex: 1 1 300px; margin: 0; }
+.serial-quick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.serial-quick .check { font-size: 11.5px; }
+.serial-telemetry { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.serial-telemetry [id] { color: var(--ink-2); }
+.serial-console-pane #btn-macro-toggle[aria-pressed="false"] { color: var(--ink-3); }
+@media (max-width: 760px) { #btn-macro-toggle { display: none; } }

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""全局连接方式：ADB 或 SSH。
+"""全局连接方式：ADB、SSH 或串口。
 
 模式与 SSH 参数存在 <数据目录>/config/connection.json。所有工具都从这里
-取当前模式，切一次就全部跟着走；这里不做任何 adb / ssh 调用。
+取当前模式，切一次就全部跟着走；这里不做任何 adb / ssh / 串口调用。
 """
 
 import copy
@@ -16,7 +16,8 @@ import sshkit
 
 MODE_ADB = "adb"
 MODE_SSH = "ssh"
-MODES = (MODE_ADB, MODE_SSH)
+MODE_SERIAL = "serial"
+MODES = (MODE_ADB, MODE_SSH, MODE_SERIAL)
 
 HOST_KEY_POLICIES = ("accept-new", "yes", "no")
 DEFAULT_REMOUNT_COMMAND = "mount -o remount,rw /"
@@ -97,7 +98,7 @@ class Connection(object):
 
         mode = raw.get("mode", base.get("mode", MODE_ADB))
         if mode not in MODES:
-            raise ConfigError("连接方式只能是 adb 或 ssh")
+            raise ConfigError("连接方式只能是 adb、ssh 或 serial")
 
         def pick(key, fallback):
             if key in raw_ssh:
@@ -167,11 +168,14 @@ class Connection(object):
         ssh = data["ssh"]
         if data["mode"] == MODE_SSH:
             display = "SSH %s@%s:%d" % (ssh["user"], ssh["host"], ssh["port"])
+        elif data["mode"] == MODE_SERIAL:
+            display = "串口"
         else:
             display = "ADB"
         info = {
             "mode": data["mode"],
-            "modeName": "SSH" if data["mode"] == MODE_SSH else "ADB",
+            "modeName": {"ssh": "SSH", "serial": "串口"}.get(
+                data["mode"], "ADB"),
             "ssh": ssh,
             "display": display,
             "online": False,

@@ -8,11 +8,14 @@
   var renderQueue = [], rendering = false, replaying = false, epoch = 0;
   var txChain = Promise.resolve(), writeCounter = 0, ownerId = null, previousPhase = '';
   var selectedScript = '', scriptDirty = false, scriptSubmitting = false;
+  var selectedPreset = '', presetItems = [], presetSaving = false;
   var clipboardBusy = false, intentionalPaste = false;
   var macroItems = [], macroRevision = -1, macroLoading = null, editingMacroId = '', macroSaving = false;
   var macroEndings = { none: '', cr: '\r', lf: '\n', crlf: '\r\n' };
   var terminal = new Terminal({ fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
-    cursorBlink: true, scrollback: 5000, disableStdin: true, convertEol: false, rightClickSelectsWord: false });
+    cursorBlink: true, scrollback: 5000, disableStdin: true, convertEol: false, rightClickSelectsWord: false,
+    theme: { selectionBackground: 'rgba(108, 111, 216, 0.55)',
+             selectionInactiveBackground: 'rgba(108, 111, 216, 0.28)' } });
   var fit = new FitAddon.FitAddon();
   var fitFrame = 0;
   terminal.loadAddon(fit);
@@ -154,6 +157,7 @@
     var scripts = consolePane.getAttribute('data-view') === 'scripts';
     macroSplitter.hidden = mobile || scripts;
     macroPanel.hidden = scripts || (!mobile && macroWidth === 0);
+    updateMacroToggle();
     if (save) {
       try { localStorage.setItem('serial-macro-width', String(macroWidth)); } catch (e) { /* optional */ }
     }
@@ -195,6 +199,17 @@
   new ResizeObserver(function () { setMacroWidth(macroWidth, false); }).observe(stage);
   window.addEventListener('resize', function () { setMacroWidth(macroWidth, false); });
   setMacroWidth(macroWidth, false);
+
+  function updateMacroToggle() {
+    var button = $('#btn-macro-toggle');
+    if (!button) return;
+    var shown = macroWidth !== 0;
+    button.setAttribute('aria-pressed', shown ? 'true' : 'false');
+    button.title = shown ? '收起快捷宏，给终端让出宽度' : '展开快捷宏';
+  }
+  $('#btn-macro-toggle').addEventListener('click', function () {
+    setMacroWidth(macroWidth === 0 ? 164 : 0, true);
+  });
 
   $('#cfg-baud-preset').addEventListener('change', function () {
     if (this.disabled || !this.value) return;
@@ -313,12 +328,17 @@
     $('#serial-config').querySelectorAll('input,select').forEach(function (input) { input.disabled = active; });
     $('#btn-connect').disabled = active || !credentials;
     $('#btn-disconnect').disabled = !active || !credentials || currentOwner !== credentials.clientId;
-    $('#btn-acquire').disabled = !connected || !credentials || canWrite();
-    $('#btn-acquire').textContent = controller && !canWrite() ? '接管控制权' : '取得控制权';
-    $('#btn-release').disabled = !canWrite();
+    var controlBtn = $('#btn-control');
+    controlBtn.disabled = !connected || !credentials;
+    var owns = canWrite();
+    controlBtn.textContent = owns ? '交还控制权' : (controller ? '接管控制权' : '取得控制权');
+    controlBtn.classList.toggle('primary', !owns);
+    controlBtn.classList.toggle('ghost', owns);
+    controlBtn.title = owns
+      ? '交还写入控制权，其他窗口可以输入'
+      : '取得写入控制权后才能向板子发送命令';
     ['#send-text', '#btn-send', '#btn-enter', '#btn-interrupt'].forEach(function (id) { $(id).disabled = !canInput(); });
     terminal.options.disableStdin = !canInput();
-    $('#btn-paste-terminal').disabled = !canInput() || clipboardBusy;
     renderScriptState();
     renderMacroAccess();
     if (credentials && extra.macroRevision > macroRevision && !macroLoading) refreshMacros();
@@ -336,9 +356,9 @@
     $('#log-path').textContent = extra.logPath || '未开启 / 尚未连接';
     $('#btn-copy-log-path').disabled = !extra.logPath;
     $('#btn-export').disabled = !sessionId || !credentials || !extra.lastSeq;
-    $('#buffer-status').textContent = (extra.trimmed ? '显示最近缓冲（较早内容已截断）' : '接收缓冲') +
-      ' · ' + bytes(extra.bufferBytes) + ' / ' + bytes(extra.bufferLimit) + ' · 序号 ' + cursor +
-      '；清屏仅影响本窗口。';
+    $('#buffer-status').textContent = (extra.trimmed ? '显示最近缓冲' : '接收缓冲') +
+      ' · ' + bytes(extra.bufferBytes) + ' / ' + bytes(extra.bufferLimit);
+    $('#buffer-status').title = '序号 ' + cursor + '；清屏仅影响本窗口。';
     var badge = { tone: connected ? 'running' : (extra.error ? 'error' : 'idle'),
       icon: connected ? '●' : '■', text: connected ? '已连接' : (extra.phase === 'opening' ? '连接中' : (extra.error ? '连接异常' : '未连接')) };
     ADB.paintBadge($('#badge'), next.status, badge);
@@ -383,6 +403,7 @@
       renderState(data.state);
       refreshMacros();
       refreshScripts().catch(fail);
+      refreshPresets();
       if (!data.state.extra.error) show('已加入共享会话。关闭页面不会断开串口。', '');
     }).catch(fail).finally(function () { joining = null; });
     return joining;
@@ -409,15 +430,17 @@
   $('#serial-config').addEventListener('input', function () { dirty = true; updateFormatSummary(); });
   $('#serial-config').addEventListener('change', function () { dirty = true; updateFormatSummary(); });
   $('#serial-config').addEventListener('submit', function (ev) { ev.preventDefault(); });
-  $('#btn-connect').addEventListener('click', function () {
-    if (!$('#serial-config').reportValidity()) return;
-    post('start', { config: config() }).then(function (data) {
+  function connectSerial() {
+    if (!$('#serial-config').reportValidity()) return Promise.resolve(false);
+    return post('start', { config: config() }).then(function (data) {
       dirty = false;
       var extra = data.state && data.state.extra;
       if (extra && extra.error) show(extra.error, 'error');
       else show(extra && extra.connected ? '串口已连接；共享输出已开启。' : '正在连接串口…', '');
-    }).catch(fail);
-  });
+      return true;
+    }).catch(function (err) { fail(err); return false; });
+  }
+  $('#btn-connect').addEventListener('click', connectSerial);
   $('#btn-disconnect').addEventListener('click', function () {
     post('stop').then(function () { show('正在断开串口；板子本身不会重启。', ''); }).catch(fail);
   });
@@ -434,16 +457,172 @@
     }).catch(function (err) { $('#ports-status').textContent = err.message; });
   }
   $('#btn-refresh-ports').addEventListener('click', refreshPorts); refreshPorts();
-  $('#btn-acquire').addEventListener('click', function () {
-    var other = state.extra.controller && state.extra.controller.clientId !== credentials.clientId;
+  $('#btn-control').addEventListener('click', function () {
+    if (canWrite()) {
+      post('control/release').then(function () {
+        show('已交还控制权；板子当前程序继续运行。', '');
+      }).catch(fail);
+      return;
+    }
+    var other = state && state.extra.controller &&
+      state.extra.controller.clientId !== credentials.clientId;
     if (other && !window.confirm('接管后原窗口将变为只读。此操作不会中断板子程序或清除半条输入；请先确认终端状态。')) return;
     post('control/acquire', { force: !!other }).then(function () { terminal.focus(); }).catch(fail);
   });
-  $('#btn-release').addEventListener('click', function () { post('control/release').catch(fail); });
   $('#btn-rename').addEventListener('click', function () {
     post('clients/rename', { name: $('#viewer-name').value }).then(function () {
       try { localStorage.setItem('serial-viewer-name', $('#viewer-name').value); } catch (e) { /* optional */ }
     }).catch(fail);
+  });
+
+  /* ---------------- 串口会话预设 ---------------- */
+
+  function presetLabel(preset) {
+    return (preset.port || '—') + ' @ ' + preset.baudrate + ' ' +
+      preset.bytesize + preset.parity + preset.stopbits;
+  }
+
+  function renderPresetSelection() {
+    var list = $('#serial-preset-list');
+    if (selectedPreset && !presetItems.some(function (item) {
+      return item.id === selectedPreset;
+    })) {
+      selectedPreset = '';
+    }
+    list.querySelectorAll('.serial-preset-item').forEach(function (item) {
+      var active = item.dataset.presetId === selectedPreset;
+      item.classList.toggle('is-active', active);
+      item.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    $('#btn-preset-delete').disabled = !selectedPreset;
+  }
+
+  function applyPresets(data) {
+    presetItems = (data && data.presets) || [];
+    var list = $('#serial-preset-list');
+    list.textContent = '';
+    if (!presetItems.length) {
+      var empty = document.createElement('li');
+      empty.className = 'hint';
+      empty.textContent = '还没有保存的会话。填好参数后点「保存当前为预设」。';
+      list.appendChild(empty);
+    }
+    presetItems.forEach(function (preset) {
+      var item = document.createElement('li');
+      item.className = 'serial-preset-item';
+      item.dataset.presetId = preset.id;
+      item.tabIndex = 0;
+      item.setAttribute('role', 'button');
+      item.title = '单击填入参数，双击直接连接';
+      var name = document.createElement('span');
+      name.className = 'preset-name';
+      name.textContent = preset.name;
+      var target = document.createElement('span');
+      target.className = 'preset-target';
+      target.textContent = presetLabel(preset);
+      item.appendChild(name);
+      item.appendChild(target);
+      function open(connect) {
+        selectedPreset = preset.id;
+        fillPreset(preset);
+        renderPresetSelection();
+        if (!connect) return;
+        if (state && state.status !== 'idle') {
+          show('串口已连接，预设参数已填入；断开后可用新预设重新连接。', '');
+          return;
+        }
+        connectSerial();
+      }
+      item.addEventListener('click', function () { open(false); });
+      item.addEventListener('dblclick', function () { open(true); });
+      item.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); open(true); }
+        else if (ev.key === ' ') { ev.preventDefault(); open(false); }
+      });
+      list.appendChild(item);
+    });
+    renderPresetSelection();
+  }
+
+  function fillPreset(preset) {
+    $('#cfg-port').value = preset.port || '';
+    $('#cfg-baud').value = preset.baudrate;
+    $('#cfg-bits').value = preset.bytesize;
+    $('#cfg-parity').value = preset.parity;
+    $('#cfg-stops').value = preset.stopbits;
+    $('#cfg-flow').value = preset.flow;
+    $('#cfg-save-log').checked = !!preset.saveLog;
+    dirty = true;          // 避免 SSE 状态把刚填入的预设覆盖掉
+    updateFormatSummary();
+  }
+
+  function refreshPresets() {
+    if (!credentials) return;
+    post('presets/list').then(applyPresets).catch(fail);
+  }
+
+  function openPresetEditor() {
+    var current = presetItems.filter(function (item) {
+      return item.id === selectedPreset;
+    })[0];
+    $('#serial-preset-title').textContent = current ? '编辑串口预设' : '新增串口预设';
+    $('#serial-preset-name').value = current ? current.name :
+      ($('#cfg-port').value ? $('#cfg-port').value + ' @ ' + $('#cfg-baud').value : '');
+    $('#serial-preset-status').textContent = '';
+    $('#serial-preset-status').removeAttribute('data-tone');
+    $('#serial-preset-dialog').showModal();
+    $('#serial-preset-name').focus();
+    $('#serial-preset-name').select();
+  }
+
+  $('#btn-preset-save').addEventListener('click', openPresetEditor);
+  $('#btn-preset-cancel').addEventListener('click', function () {
+    $('#serial-preset-dialog').close();
+  });
+  $('#serial-preset-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (presetSaving) return;
+    presetSaving = true;
+    $('#btn-preset-confirm').disabled = true;
+    var body = config();
+    body.id = selectedPreset || '';
+    body.name = $('#serial-preset-name').value;
+    post('presets/save', body).then(function (data) {
+      selectedPreset = data.preset.id;
+      applyPresets(data);
+      $('#serial-preset-dialog').close();
+      show('已保存串口预设。', 'ok');
+    }).catch(function (err) {
+      $('#serial-preset-status').textContent = err.message || '保存失败';
+      $('#serial-preset-status').setAttribute('data-tone', 'error');
+    }).finally(function () {
+      presetSaving = false;
+      $('#btn-preset-confirm').disabled = false;
+    });
+  });
+
+  $('#btn-preset-delete').addEventListener('click', function () {
+    if (!selectedPreset || !window.confirm('删除这个串口预设？')) return;
+    post('presets/delete', { id: selectedPreset }).then(function (data) {
+      selectedPreset = '';
+      applyPresets(data);
+      show('已删除串口预设。', 'ok');
+    }).catch(fail);
+  });
+
+  $('#btn-preset-new').addEventListener('click', function () {
+    selectedPreset = '';
+    $('#cfg-port').value = '';
+    $('#cfg-baud').value = 115200;
+    $('#cfg-bits').value = 8;
+    $('#cfg-parity').value = 'N';
+    $('#cfg-stops').value = 1;
+    $('#cfg-flow').value = 'none';
+    $('#cfg-save-log').checked = true;
+    dirty = true;
+    updateFormatSummary();
+    renderPresetSelection();
+    $('#cfg-port').focus();
   });
 
   function enqueueInput(data) {
@@ -473,21 +652,32 @@
     var api = window.pywebview && window.pywebview.api;
     return api && typeof api[method] === 'function' ? api : null;
   }
+  var copiedSelection = '', copyTimer = 0;
   function copyTerminalSelection() {
+    // 选中即复制（MobaXterm 习惯）；失败时静默，不打断操作。
     var text = terminal.getSelection();
-    if (!text) { show('请先拖动鼠标选中要复制的终端文字。', ''); return; }
+    if (!text || text === copiedSelection) return;
     var bridge = nativeClipboard('write_clipboard');
     var operation;
     if (bridge) operation = bridge.write_clipboard(text).then(function (result) {
-      if (!result || !result.ok) throw new Error(result && result.error || '复制失败，请使用 Ctrl+C');
+      if (!result || !result.ok) throw new Error(result && result.error || '复制失败');
     });
-    else if (navigator.clipboard && navigator.clipboard.writeText) operation = navigator.clipboard.writeText(text);
-    else { show('剪贴板不可用，请使用 Ctrl+C 复制选中文字。', 'error'); return; }
-    operation.then(function () {
-      if (terminal.getSelection() === text) terminal.clearSelection();
-      show('已复制选中的终端文字。', 'ok');
-    }).catch(function () { show('复制失败，请使用 Ctrl+C 复制选中文字。', 'error'); });
+    else if (navigator.clipboard && navigator.clipboard.writeText) {
+      operation = navigator.clipboard.writeText(text);
+    } else {
+      return;
+    }
+    copiedSelection = text;
+    operation.catch(function () { copiedSelection = ''; });
   }
+  function queueCopySelection() {
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(copyTerminalSelection, 80);
+  }
+  terminal.onSelectionChange(function () {
+    if (!terminal.getSelection()) copiedSelection = '';
+    queueCopySelection();
+  });
   function pasteTerminalClipboard() {
     if (!canInput()) {
       show(canWrite() ? '脚本正在传输或校验，暂时不能粘贴。' : '当前为观察模式，请先取得控制权再粘贴。', 'error');
@@ -499,7 +689,7 @@
     var job = state.extra.scriptJob || {};
     var expectedJob = job.id, expectedPhase = job.phase;
     var bridge = nativeClipboard('read_clipboard'), operation;
-    clipboardBusy = true; $('#btn-paste-terminal').disabled = true;
+    clipboardBusy = true;
     if (bridge) operation = bridge.read_clipboard().then(function (result) {
       if (!result || !result.ok) throw new Error('无法读取剪贴板');
       return result.text;
@@ -520,18 +710,15 @@
     }).catch(function () {
       show('无法读取剪贴板，请在终端使用 Ctrl+V 粘贴。', 'error');
     }).finally(function () {
-      clipboardBusy = false; $('#btn-paste-terminal').disabled = !canInput();
+      clipboardBusy = false;
     });
   }
-  $('#btn-copy-terminal').addEventListener('click', copyTerminalSelection);
-  $('#btn-paste-terminal').addEventListener('click', pasteTerminalClipboard);
   $('#terminal').addEventListener('mousedown', function (event) {
     if (event.button === 2) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, true);
   $('#terminal').addEventListener('contextmenu', function (event) {
     event.preventDefault(); event.stopImmediatePropagation();
-    if (terminal.hasSelection()) copyTerminalSelection();
-    else pasteTerminalClipboard();
+    pasteTerminalClipboard();
   }, true);
   $('#send-form').addEventListener('submit', function (ev) {
     ev.preventDefault();

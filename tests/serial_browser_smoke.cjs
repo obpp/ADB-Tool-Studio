@@ -122,14 +122,11 @@ async function main() {
     await operator.locator('#cfg-baud-preset').selectOption('921600');
     assert.equal(await operator.locator('#cfg-baud').inputValue(), '921600');
     assert.equal((await fixture('state')).opens, 0, 'choosing a baud rate never opens the port');
-    assert.equal(await operator.locator('#serial-advanced').getAttribute('open'), null);
     assert.equal(await operator.locator('#cfg-dtr, #cfg-rts').count(), 0);
-    await operator.locator('#serial-advanced > summary').click();
     await operator.locator('#cfg-bits').selectOption('7');
     await operator.locator('#cfg-parity').selectOption('E');
     await operator.locator('#cfg-stops').selectOption('2');
     assert.ok((await operator.locator('#serial-format').textContent()).includes('7E2'));
-    await operator.locator('#serial-advanced > summary').click();
     await operator.locator('#cfg-port').fill('SIMULATED_PORT');
     await operator.locator('#btn-connect').click();
     await enabled(operator, '#send-text', true);
@@ -145,10 +142,9 @@ async function main() {
       await terminalFits(operator);
       const controlLayout = await operator.evaluate(() => {
         const terminal = document.querySelector('.serial-terminal').getBoundingClientRect();
-        const buffer = document.querySelector('#buffer-status').getBoundingClientRect();
-        const send = document.querySelector('#send-form').getBoundingClientRect();
-        const options = document.querySelector('.serial-input-options').getBoundingClientRect();
-        return terminal.bottom <= buffer.top && buffer.bottom <= send.top && send.bottom <= options.top;
+        const command = document.querySelector('.serial-command-bar').getBoundingClientRect();
+        const telemetry = document.querySelector('.serial-telemetry').getBoundingClientRect();
+        return terminal.bottom <= command.top && command.bottom <= telemetry.top;
       });
       assert.ok(controlLayout, 'terminal and send controls must not overlap at ' + JSON.stringify(viewport));
       const parameters = await operator.locator('.pane-params').evaluate(element => ({
@@ -195,7 +191,7 @@ async function main() {
     await terminalFits(operator);
     const macroProbe = await context.newPage();
     await macroProbe.goto(base + 'serial-monitor');
-    await enabled(macroProbe, '#btn-acquire', true);
+    await enabled(macroProbe, '#btn-control', true);
     assert.equal(await macroProbe.locator('#serial-macros').evaluate(element => element.getBoundingClientRect().width), savedMacroWidth,
       'new pages restore the macro-panel width');
     await macroProbe.close();
@@ -263,7 +259,7 @@ async function main() {
     await operator.screenshot({ path: path.join(output, 'serial-terminal-resized.png'), fullPage: true });
     const layoutProbe = await context.newPage();
     await layoutProbe.goto(base + 'serial-monitor');
-    await enabled(layoutProbe, '#btn-acquire', true);
+    await enabled(layoutProbe, '#btn-control', true);
     assert.equal(await layoutProbe.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height), savedTerminalHeight,
       'a new page restores the chosen terminal height');
     await layoutProbe.close();
@@ -289,7 +285,7 @@ async function main() {
 
     const observer = await context.newPage();
     await observer.goto(base + 'serial-monitor');
-    await enabled(observer, '#btn-acquire', true);
+    await enabled(observer, '#btn-control', true);
     assert.equal(await observer.locator('.pane-params').evaluate(element => element.getBoundingClientRect().width), savedWidth,
       'a new page restores the saved panel width');
     await waitText(observer, '中文终端');
@@ -302,16 +298,16 @@ async function main() {
     assert.deepEqual((await fixture('state')).writes[0].map(value => Buffer.from(value, 'base64').toString()), ['status\r']);
 
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', true);
     await enabled(operator, '#send-text', false);
     await observer.locator('#send-text').fill('after-takeover');
     await observer.locator('#btn-send').click();
     await waitText(operator, 'after-takeover');
     assert.equal((await fixture('state')).opens, 1);
-    await observer.locator('#btn-release').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', false);
-    await operator.locator('#btn-acquire').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
 
     // Real keyboard input follows the same writer gate.
@@ -374,7 +370,7 @@ async function main() {
     await operator.locator('.serial-macro-trigger').filter({ hasText: '登录用户' }).waitFor();
     assert.equal(await operator.locator('.serial-macro-trigger').first().isDisabled(), true, 'refresh must not bypass controller ownership');
     operator.once('dialog', dialog => dialog.accept());
-    await operator.locator('#btn-acquire').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
     assert.equal((await fixture('state')).opens, 1);
 
@@ -382,7 +378,7 @@ async function main() {
     const copied = 'RIGHT_CLICK_COPY_TARGET';
     await feed('\r\n' + copied + '\r\n');
     await waitText(operator, copied);
-    async function selectWithMouse(page) {
+    async function selectWithMouse(page, expected = copied) {
       const location = await page.evaluate(expected => {
         const terminal = window.__serialTestTerminal, buffer = terminal.buffer.active;
         let row = -1;
@@ -390,23 +386,22 @@ async function main() {
         const box = document.querySelector('.xterm-screen').getBoundingClientRect();
         return { x: box.left, y: box.top + (row - buffer.viewportY + 0.5) * box.height / terminal.rows,
                  cell: box.width / terminal.cols };
-      }, copied);
+      }, expected);
       await page.mouse.move(location.x + 0.2 * location.cell, location.y);
       await page.mouse.down();
-      await page.mouse.move(location.x + (copied.length + 0.2) * location.cell, location.y, { steps: 8 });
+      await page.mouse.move(location.x + (expected.length + 0.2) * location.cell, location.y, { steps: 8 });
       await page.mouse.up();
-      assert.equal(await page.evaluate(() => window.__serialTestTerminal.getSelection()), copied);
+      assert.equal(await page.evaluate(() => window.__serialTestTerminal.getSelection()), expected);
     }
     let beforeClipboard = (await fixture('state')).writes[0].length;
+    // 选中即复制，不需要右键；右键始终粘贴。
     await selectWithMouse(operator);
-    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
-    await operator.waitForFunction(text => window.__serialClipboard.text === text && !window.__serialTestTerminal.hasSelection(), copied);
+    await operator.waitForFunction(text => window.__serialClipboard.text === text, copied);
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard, 'copy must not send serial bytes');
     const pasteText = "printf 'RIGHT_PASTE中文\\n'";
     await operator.evaluate(text => { window.__serialClipboard.text = text; }, pasteText);
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
-    await operator.waitForFunction(() => !document.querySelector('#btn-paste-terminal').disabled);
-    await operator.waitForTimeout(100);
+    await operator.waitForTimeout(150);
     assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''), pasteText,
                  'right-click paste must not append Enter or duplicate the text');
     await operator.locator('#btn-enter').click();
@@ -414,38 +409,37 @@ async function main() {
     const multiLinePaste = "printf 'MULTI_PASTE_ONE\\n'\r\nprintf 'MULTI_PASTE_TWO\\n'\n";
     beforeClipboard = (await fixture('state')).writes[0].length;
     await operator.evaluate(text => { window.__serialClipboard.text = text; }, multiLinePaste);
-    await operator.locator('#btn-paste-terminal').click();
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await waitText(observer, 'MULTI_PASTE_TWO');
     assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''),
                  multiLinePaste.replace(/\r?\n/g, '\r'), 'pasted newlines must be normalized once');
     await waitText(observer, copied);
     beforeClipboard = (await fixture('state')).writes[0].length;
     await selectWithMouse(observer);
-    await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
-    await observer.waitForFunction(text => window.__serialClipboard.text === text && !window.__serialTestTerminal.hasSelection(), copied);
+    await observer.waitForFunction(text => window.__serialClipboard.text === text, copied);
     const observerReads = await observer.evaluate(() => window.__serialClipboard.reads);
     await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     assert.equal(await observer.evaluate(() => window.__serialClipboard.reads), observerReads, 'observer must not read clipboard to paste');
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
     await operator.evaluate(() => { window.__serialClipboard.text = ''; });
-    await operator.locator('#btn-paste-terminal').click();
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('没有文本'));
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
     await operator.evaluate(() => { window.__serialClipboard.deny = true; });
-    await operator.locator('#btn-paste-terminal').click();
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('Ctrl+V'));
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
     await operator.evaluate(() => { window.__serialClipboard.deny = false; window.__serialClipboard.defer = true; });
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(() => typeof window.__serialClipboard.resolve === 'function');
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(operator, '#send-text', false);
     await operator.evaluate(() => { window.__serialClipboard.defer = false; window.__serialClipboard.resolve('STALE_PASTE_MUST_NOT_SEND'); });
     await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('未粘贴'));
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
-    await observer.locator('#btn-release').click();
-    await operator.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
+    await operator.locator('#btn-control').click();
     await enabled(operator, '#send-text', true);
 
     // Exercise the desktop bridge route without reading the Windows clipboard.
@@ -456,14 +450,16 @@ async function main() {
         write_clipboard: async text => { window.__nativeClipboard.text = text; window.__nativeClipboard.writes.push(text); return { ok: true }; }
       } };
     });
-    await operator.locator('#btn-paste-terminal').click();
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForTimeout(100);
     assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''), "printf 'NATIVE_PASTE_RESULT\\n'");
     await operator.locator('#btn-enter').click();
     await waitText(observer, 'NATIVE_PASTE_RESULT');
-    await selectWithMouse(operator);
-    await operator.locator('#btn-copy-terminal').click();
-    await operator.waitForFunction(text => window.__nativeClipboard.text === text, copied);
+    const nativeCopied = 'NATIVE_COPY_TARGET';
+    await feed('\r\n' + nativeCopied + '\r\n');
+    await waitText(operator, nativeCopied);
+    await selectWithMouse(operator, nativeCopied);
+    await operator.waitForFunction(text => window.__nativeClipboard.text === text, nativeCopied);
     await operator.evaluate(() => { delete window.pywebview; });
 
     // Preserve bracketed paste when the board's terminal enables it.
@@ -471,7 +467,7 @@ async function main() {
     await operator.waitForFunction(() => window.__serialTestTerminal.modes.bracketedPasteMode);
     beforeClipboard = (await fixture('state')).writes[0].length;
     await operator.evaluate(() => { window.__serialClipboard.text = '# bracket A\r\n# bracket B\n'; });
-    await operator.locator('#btn-paste-terminal').click();
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForTimeout(100);
     assert.equal((await fixture('state')).writes[0].slice(beforeClipboard).map(value => Buffer.from(value, 'base64').toString()).join(''),
                  '\x1b[200~# bracket A\r# bracket B\r\x1b[201~');
@@ -538,7 +534,7 @@ async function main() {
     assert.equal((await fixture('state')).writes[0].length, beforeReplay);
     assert.equal((await fixture('state')).opens, 1);
     observer.once('dialog', dialog => dialog.accept());
-    await observer.locator('#btn-acquire').click();
+    await observer.locator('#btn-control').click();
     await enabled(observer, '#send-text', true);
 
     // Preserve split multibyte output through the actual terminal parser.
@@ -559,7 +555,7 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 300));
     await context.setOffline(false);
     await waitText(observer, 'gap-marker');
-    await observer.waitForFunction(() => document.querySelector('#buffer-status').textContent.includes('截断'));
+    await observer.waitForFunction(() => document.querySelector('#buffer-status').textContent.includes('显示最近缓冲'));
     assert.equal((await fixture('state')).opens, 1);
     await noOverflow(observer);
     await observer.locator('.pane-params').evaluate(element => { element.scrollTop = 0; });
@@ -600,7 +596,7 @@ async function main() {
     await observer.close();
     assert.equal((await fixture('state')).closed[0], false);
     next.once('dialog', dialog => dialog.accept());
-    await next.locator('#btn-acquire').click();
+    await next.locator('#btn-control').click();
     await enabled(next, '#send-text', true);
     await next.locator('#btn-disconnect').click();
     await enabled(next, '#btn-connect', true);

@@ -1,8 +1,9 @@
-/* 全局连接方式（ADB / SSH）
+/* 全局连接方式（ADB / SSH / 串口）
  *
  * 设置页放卡片；各功能页用 CONNECTION.applyToolPage() 把 ADB 专属的字段
  * 收起来，换成一枚“SSH · user@host”的提示。缓存的是后端 /api/connection
  * 返回的 connection 对象（mode / online / deviceCount / model / error …）。
+ * 串口模式只切换通道，串口参数仍在串口页配置。
  *
  * 约定同 common.js：来自后端的文本一律 textContent。
  */
@@ -29,6 +30,11 @@ window.CONNECTION = (function () {
   function isSsh(info) {
     info = info || cached;
     return !!(info && info.mode === 'ssh');
+  }
+
+  function isSerial(info) {
+    info = info || cached;
+    return !!(info && info.mode === 'serial');
   }
 
   function targetText(info) {
@@ -64,23 +70,18 @@ window.CONNECTION = (function () {
   /* ---------------- 设置卡片 ---------------- */
 
   function setModeButtons(mode) {
-    var isSshMode = mode === 'ssh';
-    var adbBtn = $('#conn-mode-adb');
-    var sshBtn = $('#conn-mode-ssh');
-    if (adbBtn) {
-      adbBtn.classList.toggle('is-active', !isSshMode);
-      adbBtn.setAttribute('aria-selected', isSshMode ? 'false' : 'true');
-    }
-    if (sshBtn) {
-      sshBtn.classList.toggle('is-active', isSshMode);
-      sshBtn.setAttribute('aria-selected', isSshMode ? 'true' : 'false');
-    }
-    var adbPanel = $('#conn-panel-adb');
-    var sshPanel = $('#conn-panel-ssh');
-    if (adbPanel) adbPanel.hidden = isSshMode;
-    if (sshPanel) sshPanel.hidden = !isSshMode;
+    var modes = ['adb', 'ssh', 'serial'];
+    modes.forEach(function (name) {
+      var btn = $('#conn-mode-' + name);
+      if (btn) {
+        btn.classList.toggle('is-active', mode === name);
+        btn.setAttribute('aria-selected', mode === name ? 'true' : 'false');
+      }
+      var panel = $('#conn-panel-' + name);
+      if (panel) panel.hidden = mode !== name;
+    });
     var testBtn = $('#btn-conn-test');
-    if (testBtn) testBtn.disabled = !isSshMode;
+    if (testBtn) testBtn.disabled = mode !== 'ssh';
   }
 
   function fillSsh(ssh) {
@@ -134,6 +135,16 @@ window.CONNECTION = (function () {
       } else {
         setTone('#conn-status', 'error');
         status.textContent = info.error || '还没测试连接';
+      }
+      return;
+    }
+    if (isSerial(info)) {
+      if (info.online) {
+        setTone('#conn-status', 'ok');
+        status.textContent = info.display || '串口 · 已连接';
+      } else {
+        setTone('#conn-status', 'warn');
+        status.textContent = info.error || '串口 · 未连接';
       }
       return;
     }
@@ -202,8 +213,12 @@ window.CONNECTION = (function () {
     }
     var adbBtn = $('#conn-mode-adb');
     var sshBtn = $('#conn-mode-ssh');
+    var serialBtn = $('#conn-mode-serial');
     if (adbBtn) adbBtn.addEventListener('click', function () { choose('adb'); });
     if (sshBtn) sshBtn.addEventListener('click', function () { choose('ssh'); });
+    if (serialBtn) {
+      serialBtn.addEventListener('click', function () { choose('serial'); });
+    }
 
     function browse() {
       var api = window.pywebview && window.pywebview.api;

@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 import apppaths
 import connection
 import datadir
+import runtime
 import sshkit
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -87,6 +88,21 @@ def running_tool_names():
     return names
 
 
+def mode_switch_blockers():
+    """切换连接方式前必须停掉的任务。
+
+    串口会话和 HTTP 隧道都与 ADB / SSH 通道无关，切换模式不会打断它们，
+    所以它们在跑时不阻止切换；其余工具在跑时仍按原规则拦住。
+    """
+    names = running_tool_names()
+    excluded = set()
+    for tool_id in ("serial_monitor", "http_tunnel"):
+        tool = registry.get(tool_id)
+        if tool is not None:
+            excluded.add(tool.name)
+    return [name for name in names if name not in excluded]
+
+
 def settings_state():
     payload = datadir.info()
     payload["ok"] = True
@@ -110,14 +126,35 @@ def connection_state():
                                     if d.get("state") == "device"]))
         info["deviceCount"] = count
         info["online"] = count > 0
+    elif info["mode"] == connection.MODE_SERIAL:
+        # 串口不走 ADB/SSH 探测，直接读串口工具的会话状态
+        tool = registry.get("serial_monitor")
+        if tool is not None:
+            extra = tool.extra()
+            online = bool(extra.get("connected"))
+            info["online"] = online
+            info["error"] = extra.get("error") or ""
+            info["deviceCount"] = 1 if online else 0
+            info["display"] = ("串口 · %s" % tool.brief()
+                               if online else "串口 · 未连接")
     return info
 
 
 def tool_summaries():
-    """侧边栏用的工具列表；SSH 模式下 always-adb 不适用，直接藏掉。"""
+    """侧边栏用的工具列表；按当前模式过滤掉不适用的功能。"""
     summaries = registry.summaries()
-    if connection.current().mode() == connection.MODE_SSH:
-        summaries = [s for s in summaries if s.get("id") != "always_adb"]
+    mode = connection.current().mode()
+    if mode == connection.MODE_SSH:
+        summaries = [s for s in summaries
+                     if s.get("id") not in ("always_adb", "http_tunnel")]
+    elif mode == connection.MODE_SERIAL:
+        # 串口模式：串口终端 + 把本机 HTTP 端口外露的隧道
+        summaries = [s for s in summaries
+                     if s.get("id") in ("serial_monitor", "http_tunnel")]
+    else:
+        # HTTP 隧道只属于串口模块，ADB 模式下不显示
+        summaries = [s for s in summaries
+                     if s.get("id") != "http_tunnel"]
     return summaries
 
 
@@ -559,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) != 2:
             return self._send_json({"error": "没有这个连接动作"}, 404)
 
-        running = running_tool_names()
+        running = mode_switch_blockers()
         if running:
             return self._send_json({
                 "ok": False,
@@ -676,10 +713,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(payload, status)
 
         if action == "start":
-            if (tool.id == "always_adb"
-                    and connection.current().mode() == connection.MODE_SSH):
+            mode = connection.current().mode()
+            if tool.id == "always_adb" and mode == connection.MODE_SSH:
                 return self._send_json(
                     {"ok": False, "error": "本功能仅支持 ADB，切回 ADB 后可用"}, 400)
+            if (mode == connection.MODE_SERIAL
+                    and tool.id not in ("serial_monitor", "http_tunnel")):
+                return self._send_json(
+                    {"ok": False,
+                     "error": "串口模式下该功能不可用，切回 ADB 或 SSH 后可用"}, 400)
             ok, msg = tool.start(data)
             return self._send_json(
                 {"ok": ok, "message": msg, "state": tool.snapshot()},
@@ -777,6 +819,7 @@ class AppServer(object):
         self.httpd = ThreadingHTTPServer((host, port), Handler)
         self.host, self.port = self.httpd.server_address[:2]
         self.thread = None
+        runtime.app_port = self.port
 
     @property
     def url(self):

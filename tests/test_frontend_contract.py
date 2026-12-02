@@ -57,6 +57,84 @@ class SidebarConnectionTest(unittest.TestCase):
         self.assertIn(".conn-menu", css)
 
 
+class SerialModeTest(unittest.TestCase):
+    def test_settings_card_has_serial_tab(self):
+        html = read("static/settings.html")
+        self.assertIn('id="conn-mode-serial"', html)
+        self.assertIn('id="conn-panel-serial"', html)
+        self.assertIn("串口参数在串口页选择", html)
+
+    def test_connection_js_handles_serial(self):
+        js = read("static/connection.js")
+        self.assertIn("'adb', 'ssh', 'serial'", js)
+        self.assertIn("#conn-mode-", js)
+        self.assertIn("#conn-panel-", js)
+
+    def test_sidebar_has_serial_menu_item(self):
+        js = read("static/shell.js")
+        self.assertIn("switchTo('serial')", js)
+        self.assertIn("addItem('串口'", js)
+
+    def test_serial_page_shows_connection_row(self):
+        js = read("static/shell.js")
+        self.assertNotIn("connRow.hidden = activeId === 'serial_monitor'", js)
+
+
+class SerialMonitorLayoutTest(unittest.TestCase):
+    def test_session_presets_and_expanded_params(self):
+        html = read("static/serial-monitor.html")
+        for dom_id in ("serial-preset-list", "btn-preset-save",
+                       "btn-preset-new", "btn-preset-delete",
+                       "serial-preset-dialog", "serial-preset-name",
+                       "cfg-bits", "cfg-parity", "cfg-stops", "cfg-flow"):
+            self.assertIn('id="%s"' % dom_id, html)
+        self.assertIn("serial-advanced-inline", html)
+        self.assertNotIn('id="serial-advanced"', html)
+
+    def test_compact_terminal_toolbar_and_telemetry(self):
+        html = read("static/serial-monitor.html")
+        for dom_id in ("serial-command-bar", "serial-telemetry", "meta-rx",
+                       "meta-tx", "meta-viewers", "buffer-status",
+                       "btn-macro-toggle"):
+            self.assertIn(dom_id, html)
+        self.assertNotIn("serial-clipboard-tools", html)
+
+    def test_js_wires_presets_and_connect(self):
+        js = read("static/serial-monitor.js")
+        for needle in ("presets/list", "presets/save", "presets/delete",
+                       "connectSerial", "fillPreset", "btn-macro-toggle"):
+            self.assertIn(needle, js)
+
+    def test_single_control_button_and_selection_color(self):
+        html = read("static/serial-monitor.html")
+        self.assertIn('id="btn-control"', html)
+        self.assertNotIn("btn-acquire", html)
+        self.assertNotIn("btn-release", html)
+        js = read("static/serial-monitor.js")
+        self.assertIn("control/acquire", js)
+        self.assertIn("control/release", js)
+        self.assertIn("selectionBackground", js)
+
+
+class HttpTunnelPageTest(unittest.TestCase):
+    def test_page_present(self):
+        html = read("static/http-tunnel.html")
+        for dom_id in ("cmd-preview", "cfg-host", "cfg-user", "cfg-sshport",
+                       "cfg-remoteport", "http-target", "btn-start",
+                       "btn-stop", "log"):
+            self.assertIn('id="%s"' % dom_id, html)
+        self.assertIn("/static/http-tunnel.js", html)
+
+    def test_js_targets_local_http(self):
+        js = read("static/http-tunnel.js")
+        self.assertIn("http_tunnel", js)
+        self.assertIn("127.0.0.1:", js)
+        self.assertIn("18765", js)
+
+    def test_help_has_tunnel_entry(self):
+        self.assertIn("http_tunnel:", read("static/help.js"))
+
+
 class HiddenAttributeTest(unittest.TestCase):
     def test_hidden_beats_component_display(self):
         # .field { display:flex } 会盖掉浏览器对 [hidden] 的默认 display:none，

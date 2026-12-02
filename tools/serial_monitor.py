@@ -16,6 +16,7 @@ from logging.handlers import RotatingFileHandler
 
 import apppaths
 from toolbase import Tool, STATUS_RUNNING
+from tools.serial_presets import SerialPresets
 from tools.serial_scripts import SerialScripts, MAX_SCRIPT_BYTES
 from tools.serial_macros import SerialMacros
 
@@ -101,9 +102,11 @@ class SerialMonitorTool(Tool):
         self._log_path = ""
         self.scripts = None
         self.macros = None
+        self.presets = None
         super().__init__(app_dir)
         self.scripts = SerialScripts(self)
         self.macros = SerialMacros(app_dir, MAX_INPUT)
+        self.presets = SerialPresets(app_dir)
 
     def body_limit(self, action):
         # A JSON-escaped UTF-8 script can expand up to six times in the request.
@@ -420,6 +423,8 @@ class SerialMonitorTool(Tool):
             if result and result[0].get("ok") and action != "macros/list":
                 self.publish_state()
             return result
+        if action.startswith("presets/"):
+            return self.presets.api(action, data)
         if action.startswith("scripts/"):
             return self.scripts.api(action, data)
         with self.lock:

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>串口监控 · 布局预览</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="serial-monitor.css">
+<style>
+/* ===== 布局预览：拟采用的规则（确认后再落到 serial-monitor.css） ===== */
+
+/* 铭牌收成一行：状态灯 + 标题 + 端口/波特率 + 时长，右侧只留一个动作 */
+body[data-tool="serial_monitor"] .nameplate { padding: 12px 20px 10px; }
+.nameplate-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nameplate-line h1 { font-size: 18px; }
+.nameplate-line .badge { flex: none; }
+.plate-meta { font-family: var(--mono); font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.plate-meta:empty, .plate-sep:empty { display: none; }
+.plate-sep { color: var(--ink-3); }
+.plate-uptime { font-family: var(--mono); font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.nameplate-line .actions { margin: 0 0 0 auto; }
+body[data-tool="serial_monitor"] .serial-status { margin: 5px 0 0; }
+
+/* 连接动作下沉到左栏「串口参数」组 */
+.serial-connect-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.serial-connect-actions .btn { flex: 0 0 auto; }
+
+/* 更多参数直接展开在串口/波特率下面 */
+.serial-advanced-inline { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+/* 串口预设：像 MobaXterm 的会话列表，双击直接连接 */
+.serial-preset-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: 150px; overflow-y: auto; }
+.serial-preset-item { display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; cursor: pointer;
+  border: 1px solid var(--rule-2); border-left: 2px solid transparent; border-radius: var(--radius); background: var(--surface); }
+.serial-preset-item:hover { background: var(--rule-2); }
+.serial-preset-item.is-active { border-left-color: var(--accent); background: var(--sunk); }
+.preset-name { font-size: 12px; color: var(--ink); }
+.preset-target { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.serial-preset-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.serial-preset-actions .btn { flex: 1 1 auto; }
+
+/* 终端工具条里合并复制/粘贴 */
+.serial-console-pane > .pane-head .pane-tools { gap: 6px; }
+
+/* 终端下方压成一条命令条 + 一条遥测行 */
+.serial-command-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.serial-command-bar .serial-send { flex: 1 1 300px; margin: 0; }
+.serial-quick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.serial-quick .check { font-size: 11.5px; }
+.serial-telemetry { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* 快捷宏标题行加收起/展开入口 */
+.serial-macro-heading .macro-tools { display: flex; align-items: center; gap: 6px; }
+
+/* 预览用的静态终端内容（真实页面由 xterm 渲染） */
+.mock-terminal-screen { flex: 1; min-height: 0; overflow: auto; padding: 12px; white-space: pre-wrap;
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.65; color: var(--ink-2); }
+.mock-terminal-screen .cmd { color: var(--cmd-ink); }
+.mock-terminal-screen .ok { color: var(--good-ink); }
+.mock-caret { display: inline-block; width: 7px; height: 14px; vertical-align: -2px; background: var(--ink-2); }
+.mock-note { position: fixed; right: 14px; bottom: 12px; z-index: 60; padding: 7px 10px; font-size: 11px;
+  color: var(--ink-2); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); }
+
+/* 预览仅展示完整布局，不做真实交互 */
+</style>
+</head>
+<body data-tool="serial_monitor">
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><a class="brand-name" href="#">ADB Tool Studio</a></div>
+    <nav class="chan-nav" id="chan-nav">
+      <a class="chan" href="#"><span class="lamp" data-tone="idle"></span><span class="chan-body"><span class="chan-name">always-adb</span><span class="chan-meta">未连接</span></span></a>
+      <a class="chan" href="#"><span class="lamp" data-tone="idle"></span><span class="chan-body"><span class="chan-name">反向隧道</span><span class="chan-meta">未建立</span></span></a>
+      <a class="chan is-active" href="#" aria-current="page"><span class="lamp" data-tone="running"></span><span class="chan-body"><span class="chan-name">串口监控</span><span class="chan-meta">已连接 · 3m 12s</span></span></a>
+      <a class="chan" href="#"><span class="lamp" data-tone="idle"></span><span class="chan-body"><span class="chan-name">脚本执行</span><span class="chan-meta">就绪</span></span></a>
+      <a class="chan" href="#"><span class="lamp" data-tone="idle"></span><span class="chan-body"><span class="chan-name">替换镜像</span><span class="chan-meta">就绪</span></span></a>
+      <a class="chan" href="#"><span class="lamp" data-tone="idle"></span><span class="chan-body"><span class="chan-name">推送文件</span><span class="chan-meta">就绪</span></span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="conn" id="connection-status" data-tone="idle"><span class="conn-dot"></span><span class="conn-label">连接</span><span class="conn-text">ADB</span></span>
+      <span class="conn" id="conn" data-state="open"><span class="conn-dot"></span><span class="conn-label">服务</span><span class="conn-text">已连接 · 127.0.0.1:8080</span></span>
+      <div class="sidebar-actions">
+        <button class="btn ghost small" type="button">全部停止</button>
+        <button class="btn ghost small" type="button">深色</button>
+        <a class="btn ghost small" href="#">使用说明</a>
+        <a class="btn ghost small" href="#">设置</a>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="nameplate">
+      <div class="nameplate-line">
+        <span class="badge" data-tone="running"><span class="badge-icon">■</span><span class="badge-text">已连接</span></span>
+        <h1>串口监控</h1>
+        <span class="plate-sep">·</span>
+        <span class="plate-meta">/dev/ttyUSB0 @ 115200</span>
+        <span class="plate-uptime">3m 12s</span>
+        <span class="actions"><button id="btn-share" class="btn ghost small" type="button">复制共享地址</button></span>
+      </div>
+      <p id="serial-status" class="serial-status" data-tone="ok" role="status">已连接共享会话，本窗口持有控制权</p>
+      <div class="serial-connect-actions">
+        <button id="btn-connect" class="btn primary" type="button" disabled>连接并取得控制权</button>
+        <button id="btn-disconnect" class="btn danger" type="button">断开串口</button>
+      </div>
+    </header>
+    <div class="rule"></div>
+
+    <div class="workspace serial-workspace">
+      <section class="pane pane-params">
+        <details class="group" open>
+          <summary class="pane-head"><h2 class="pane-title">会话预设</h2></summary>
+          <ul id="serial-preset-list" class="serial-preset-list" aria-label="已保存的串口会话">
+            <li class="serial-preset-item is-active" tabindex="0">
+              <span class="preset-name">RK3576 调试口</span>
+              <span class="preset-target">/dev/ttyUSB0 @ 115200 8N1</span>
+            </li>
+            <li class="serial-preset-item" tabindex="0">
+              <span class="preset-name">ESP32 日志</span>
+              <span class="preset-target">COM3 @ 115200 8N1</span>
+            </li>
+            <li class="serial-preset-item" tabindex="0">
+              <span class="preset-name">STM32 高速口</span>
+              <span class="preset-target">COM5 @ 921600 8N1</span>
+            </li>
+          </ul>
+          <p class="hint">双击预设直接连接；单击只填入下面的参数。</p>
+          <div class="serial-preset-actions">
+            <button id="btn-preset-save" class="btn ghost small" type="button">保存当前为预设</button>
+            <button id="btn-preset-new" class="btn ghost small" type="button">新建</button>
+            <button id="btn-preset-delete" class="btn ghost small" type="button">删除</button>
+          </div>
+        </details>
+        <details class="group" open>
+          <summary class="pane-head"><h2 class="pane-title">串口参数</h2></summary>
+          <form id="serial-config" class="config-grid">
+            <div class="field span-2">
+              <label class="field-label" for="cfg-port">串口</label>
+              <span class="field-inline"><input id="cfg-port" type="text" value="/dev/ttyUSB0" list="serial-ports" autocomplete="off" placeholder="选择或填写端口"><button id="btn-refresh-ports" class="btn ghost small" type="button">刷新</button></span>
+              <span id="ports-status" class="hint">共 2 个串口</span>
+            </div>
+            <div class="field span-2"><label class="field-label" for="cfg-baud">波特率</label><span class="serial-baud-control"><input id="cfg-baud" type="number" value="115200" min="50" max="4000000" step="1"><select id="cfg-baud-preset" aria-label="选择常用波特率"><option value="" disabled>常用</option><option>9600</option><option selected>115200</option><option>921600</option></select></span></div>
+            <div class="serial-advanced-inline span-2">
+              <label class="field"><span class="field-label">数据位</span><select id="cfg-bits"><option selected>8</option><option>7</option><option>6</option><option>5</option></select></label>
+              <label class="field"><span class="field-label">校验</span><select id="cfg-parity"><option value="N" selected>无 N</option><option value="E">偶 E</option><option value="O">奇 O</option><option value="M">标记 M</option><option value="S">空格 S</option></select></label>
+              <label class="field"><span class="field-label">停止位</span><select id="cfg-stops"><option selected>1</option><option>1.5</option><option>2</option></select></label>
+              <label class="field"><span class="field-label">流控</span><select id="cfg-flow"><option value="none" selected>无流控</option><option value="rtscts">RTS / CTS</option><option value="xonxoff">XON / XOFF</option><option value="dsrdtr">DSR / DTR</option></select></label>
+            </div>
+            <label class="check span-2"><input id="cfg-save-log" type="checkbox" checked>保存接收日志</label>
+          </form>
+        </details>
+
+        <details class="group" open>
+          <summary class="pane-head"><h2 class="pane-title">共享会话</h2></summary>
+          <label class="field"><span class="field-label">本窗口名称</span><span class="field-inline"><input id="viewer-name" type="text" value="我的排查窗口" maxlength="40" autocomplete="off"><button id="btn-rename" class="btn ghost small" type="button">更新</button></span></label>
+          <div id="control-status" class="serial-control" data-owner="self" aria-live="polite">控制模式 · 本窗口可输入</div>
+          <details class="serial-session-details">
+            <summary>会话信息与日志</summary>
+            <dl class="serial-details"><dt>会话编号</dt><dd>3f9a2c1de8b7</dd><dt>接收日志</dt><dd>logs/serial/serial-3f9a2c1d.log</dd></dl>
+          </details>
+        </details>
+      </section>
+
+      <div id="serial-splitter" class="serial-splitter" role="separator" tabindex="0" aria-orientation="vertical"></div>
+
+      <section id="serial-console" class="pane serial-console-pane" data-view="terminal">
+        <div class="pane-head">
+          <div class="serial-tabs" role="tablist" aria-label="串口工作区">
+            <button id="tab-terminal" class="btn ghost small" type="button" role="tab" aria-selected="true">共享终端</button>
+            <button id="tab-scripts" class="btn ghost small" type="button" role="tab" aria-selected="false">Shell 脚本</button>
+          </div>
+          <div class="pane-tools">
+            <button id="btn-control" class="btn ghost small" type="button">交还控制权</button>
+            <button id="btn-clear-terminal" class="btn ghost small" type="button">清屏</button>
+            <button id="btn-export" class="btn ghost small" type="button">导出缓冲</button>
+            <button id="btn-macro-toggle" class="btn ghost small" type="button" aria-pressed="true" title="显示 / 收起快捷宏">快捷宏</button>
+            <button id="btn-maximize-terminal" class="btn ghost small" type="button" aria-pressed="false">最大化</button>
+          </div>
+        </div>
+
+        <div class="serial-stage">
+          <div id="terminal" class="serial-terminal" role="tabpanel" aria-labelledby="tab-terminal">
+            <div class="serial-terminal-host mock-terminal-screen">[    0.000000] Booting Linux on physical CPU 0x0000000000
+[    0.000000] Linux version 5.10.160 (rockchip@build)
+[    0.412133] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+[    1.208764] rk3x-i2c fe5d0000.i2c: Runtime PM not available
+[    2.031542] Run /sbin/init as init process
+
+Welcome to Buildroot
+rk3576 login: root
+Password:
+<span class="ok">root@rk3576:~#</span> <span class="cmd">cat /proc/version</span>
+Linux version 5.10.160 (rockchip@build) #1 SMP PREEMPT
+<span class="ok">root@rk3576:~#</span> <span class="cmd">dmesg | tail -3</span>
+[   12.442110] dwc3 fe500000.usb: dwc3_gadget_exit
+[   12.442215] gadget: unbind driver configfs-gadget
+[   12.442318] dwc3 fe500000.usb: dwc3_gadget_exit
+<span class="ok">root@rk3576:~#</span> <span class="mock-caret"></span></div>
+          </div>
+
+          <div id="serial-macro-splitter" class="serial-macro-splitter" role="separator" tabindex="0" aria-orientation="vertical"></div>
+
+          <aside id="serial-macros" class="serial-macro-panel" aria-label="快捷命令宏">
+            <div class="serial-macro-heading">
+              <h2 class="pane-title">快捷宏</h2>
+              <span class="macro-tools">
+                <button id="btn-macro-add" class="btn ghost small" type="button">＋ 新增</button>
+              </span>
+            </div>
+            <p class="hint serial-macro-hint">点击按钮，将保存的内容输入当前串口。</p>
+            <div id="serial-macro-list" class="serial-macro-list">
+              <div class="serial-macro-row"><button class="btn ghost small serial-macro-trigger" type="button"><span class="macro-name">root</span><span class="serial-macro-ending">CR</span></button><button class="btn ghost small serial-macro-edit" type="button">编辑</button></div>
+              <div class="serial-macro-row"><button class="btn ghost small serial-macro-trigger" type="button"><span class="macro-name">ls -l /tmp</span><span class="serial-macro-ending">CR</span></button><button class="btn ghost small serial-macro-edit" type="button">编辑</button></div>
+              <div class="serial-macro-row"><button class="btn ghost small serial-macro-trigger" type="button"><span class="macro-name">dmesg | tail</span><span class="serial-macro-ending">CR</span></button><button class="btn ghost small serial-macro-edit" type="button">编辑</button></div>
+            </div>
+          </aside>
+        </div>
+
+        <div id="serial-height-splitter" class="serial-height-splitter" role="separator" tabindex="0" aria-orientation="horizontal"><span aria-hidden="true">⋯</span></div>
+
+        <div id="serial-terminal-controls">
+          <div class="serial-command-bar">
+            <form id="send-form" class="serial-send">
+              <label class="sr-only" for="send-text">发送内容</label>
+              <input id="send-text" type="text" autocomplete="off" spellcheck="false" placeholder="输入命令或登录内容">
+              <select id="send-newline" aria-label="发送换行"><option selected>回车 CR</option><option>换行 LF</option><option>CRLF</option><option>不追加</option></select>
+              <button id="btn-send" class="btn primary small" type="submit">发送</button>
+            </form>
+            <div class="serial-quick">
+              <button class="btn ghost small" type="button">回车</button>
+              <button class="btn ghost small" type="button">Ctrl+C</button>
+              <label class="check" title="发送内容不写入操作日志"><input type="checkbox">隐藏输入</label>
+            </div>
+          </div>
+          <p class="serial-telemetry">接收缓冲 12.3 KB · 接收 12.3 KB · 发送 340 B · 2 个窗口</p>
+        </div>
+
+        <details class="serial-events">
+          <summary>会话事件</summary>
+          <div id="event-log" class="log" role="log">
+            <div class="line"><span class="ts">16:20:01</span><span class="tag">info</span><span>我的排查窗口 加入会话</span></div>
+            <div class="line"><span class="ts">16:20:02</span><span class="tag">ok</span><span>串口已连接：/dev/ttyUSB0 @ 115200</span></div>
+            <div class="line"><span class="ts">16:20:03</span><span class="tag">info</span><span>我的排查窗口 取得写入控制权（未发送板子命令）</span></div>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="mock-note">布局预览 · 静态假数据，不含交互</div>
+</body>
+</html>
