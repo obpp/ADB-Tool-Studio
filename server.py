@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 import apppaths
 import connection
 import datadir
+import runtime
 import sshkit
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -90,14 +91,16 @@ def running_tool_names():
 def mode_switch_blockers():
     """切换连接方式前必须停掉的任务。
 
-    串口会话与 ADB / SSH 通道无关，切换模式不会打断它，所以串口在跑时不
-    阻止切换；其余工具在跑时仍按原规则拦住。
+    串口会话和 HTTP 隧道都与 ADB / SSH 通道无关，切换模式不会打断它们，
+    所以它们在跑时不阻止切换；其余工具在跑时仍按原规则拦住。
     """
     names = running_tool_names()
-    serial = registry.get("serial_monitor")
-    if serial is not None:
-        names = [name for name in names if name != serial.name]
-    return names
+    excluded = set()
+    for tool_id in ("serial_monitor", "http_tunnel"):
+        tool = registry.get(tool_id)
+        if tool is not None:
+            excluded.add(tool.name)
+    return [name for name in names if name not in excluded]
 
 
 def settings_state():
@@ -142,10 +145,16 @@ def tool_summaries():
     summaries = registry.summaries()
     mode = connection.current().mode()
     if mode == connection.MODE_SSH:
-        summaries = [s for s in summaries if s.get("id") != "always_adb"]
+        summaries = [s for s in summaries
+                     if s.get("id") not in ("always_adb", "http_tunnel")]
     elif mode == connection.MODE_SERIAL:
-        # 串口模式下只有串口终端可用
-        summaries = [s for s in summaries if s.get("id") == "serial_monitor"]
+        # 串口模式：串口终端 + 把本机 HTTP 端口外露的隧道
+        summaries = [s for s in summaries
+                     if s.get("id") in ("serial_monitor", "http_tunnel")]
+    else:
+        # HTTP 隧道只属于串口模块，ADB 模式下不显示
+        summaries = [s for s in summaries
+                     if s.get("id") != "http_tunnel"]
     return summaries
 
 
@@ -708,7 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             if tool.id == "always_adb" and mode == connection.MODE_SSH:
                 return self._send_json(
                     {"ok": False, "error": "本功能仅支持 ADB，切回 ADB 后可用"}, 400)
-            if mode == connection.MODE_SERIAL and tool.id != "serial_monitor":
+            if (mode == connection.MODE_SERIAL
+                    and tool.id not in ("serial_monitor", "http_tunnel")):
                 return self._send_json(
                     {"ok": False,
                      "error": "串口模式下该功能不可用，切回 ADB 或 SSH 后可用"}, 400)
@@ -809,6 +819,7 @@ class AppServer(object):
         self.httpd = ThreadingHTTPServer((host, port), Handler)
         self.host, self.port = self.httpd.server_address[:2]
         self.thread = None
+        runtime.app_port = self.port
 
     @property
     def url(self):

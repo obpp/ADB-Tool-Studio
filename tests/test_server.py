@@ -107,13 +107,40 @@ class ServerConnectionTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('<body data-tool="%s">' % first["id"], text)
 
-    def test_serial_mode_shows_only_serial_monitor(self):
+    def test_serial_mode_shows_serial_tools(self):
         status, payload = self.call("POST", "/api/connection", {"mode": "serial"})
         self.assertEqual(status, 200)
         status, payload = self.call("GET", "/api/tools")
         self.assertEqual(payload["connection"]["mode"], "serial")
         ids = [t["id"] for t in payload["tools"]]
-        self.assertEqual(ids, ["serial_monitor"])
+        self.assertEqual(ids, ["serial_monitor", "http_tunnel"])
+
+    def test_http_tunnel_hidden_outside_serial_mode(self):
+        _, payload = self.call("GET", "/api/tools")
+        self.assertNotIn("http_tunnel", [t["id"] for t in payload["tools"]])
+        self.call("POST", "/api/connection", {
+            "mode": "ssh", "ssh": {"host": "192.168.100.1", "user": "root"}})
+        _, payload = self.call("GET", "/api/tools")
+        self.assertNotIn("http_tunnel", [t["id"] for t in payload["tools"]])
+
+    def test_http_tunnel_page_served(self):
+        status, text = self.get_text("/http-tunnel")
+        self.assertEqual(status, 200)
+        self.assertIn('<body data-tool="http_tunnel">', text)
+
+    def test_http_tunnel_start_allowed_in_serial_mode(self):
+        self.call("POST", "/api/connection", {"mode": "serial"})
+        tool = server.registry.get("http_tunnel")
+        with mock.patch.object(tool, "start", return_value=(True, "ok")):
+            status, payload = self.call("POST", "/api/http_tunnel/start", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+
+    def test_http_tunnel_preview_targets_app_port(self):
+        status, payload = self.call("POST", "/api/http_tunnel/preview", {
+            "host": "example.com", "user": "root"})
+        self.assertEqual(status, 200)
+        self.assertIn("18765:127.0.0.1:%d" % self.app.port, payload["shell"])
 
     def test_root_page_in_serial_mode(self):
         self.call("POST", "/api/connection", {"mode": "serial"})

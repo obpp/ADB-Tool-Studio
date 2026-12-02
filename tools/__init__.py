@@ -5,6 +5,7 @@
 """
 
 from tools.always_adb import AlwaysAdbTool
+from tools.http_tunnel import HttpTunnelTool
 from tools.push_file import PushFileTool
 from tools.replace_image import ReplaceImageTool
 from tools.script_runner import ScriptRunnerTool
@@ -13,7 +14,8 @@ from tools.serial_monitor import SerialMonitorTool
 
 # 侧边栏按这个顺序展示
 TOOL_CLASSES = (AlwaysAdbTool, SshTunnelTool, ScriptRunnerTool, ReplaceImageTool,
-                PushFileTool, SerialMonitorTool)
+                PushFileTool, SerialMonitorTool, HttpTunnelTool)
 
 __all__ = ["AlwaysAdbTool", "SshTunnelTool", "ScriptRunnerTool",
-           "ReplaceImageTool", "PushFileTool", "SerialMonitorTool", "TOOL_CLASSES"]
+           "ReplaceImageTool", "PushFileTool", "SerialMonitorTool",
+           "HttpTunnelTool", "TOOL_CLASSES"]

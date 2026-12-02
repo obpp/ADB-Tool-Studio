@@ -116,6 +116,25 @@ class SerialMonitorLayoutTest(unittest.TestCase):
         self.assertIn("selectionBackground", js)
 
 
+class HttpTunnelPageTest(unittest.TestCase):
+    def test_page_present(self):
+        html = read("static/http-tunnel.html")
+        for dom_id in ("cmd-preview", "cfg-host", "cfg-user", "cfg-sshport",
+                       "cfg-remoteport", "http-target", "btn-start",
+                       "btn-stop", "log"):
+            self.assertIn('id="%s"' % dom_id, html)
+        self.assertIn("/static/http-tunnel.js", html)
+
+    def test_js_targets_local_http(self):
+        js = read("static/http-tunnel.js")
+        self.assertIn("http_tunnel", js)
+        self.assertIn("127.0.0.1:", js)
+        self.assertIn("18765", js)
+
+    def test_help_has_tunnel_entry(self):
+        self.assertIn("http_tunnel:", read("static/help.js"))
+
+
 class HiddenAttributeTest(unittest.TestCase):
     def test_hidden_beats_component_display(self):
         # .field { display:flex } 会盖掉浏览器对 [hidden] 的默认 display:none，
