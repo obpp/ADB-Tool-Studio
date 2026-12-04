@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import server
 from tests.fake_serial import FakeFactory, fake_ports
 from tests.shell_serial import ShellSerial
-from tools.serial_monitor import SerialMonitorTool
+from tools.serial_manager import SerialMonitorManager
 
 
 def main():
@@ -45,13 +45,15 @@ def main():
             raw = self._read_body()
             data = json.loads(raw or b"{}")
             if path == "/__test__/feed":
-                factory.devices[-1].feed(base64.b64decode(data["data"]))
+                tool.resolve_channel(data.get("channelId"))._port.feed(base64.b64decode(data["data"]))
             elif path == "/__test__/unplug":
-                port = factory.devices[-1]
+                port = tool.resolve_channel(data.get("channelId"))._port
                 port.read_error = OSError("simulated USB unplug")
                 port.cancel_read()
             elif path == "/__test__/shutdown":
                 finished.set()
+            elif path == "/__test__/state-event":
+                tool.resolve_channel(data.get("channelId"))._broadcast("state", data["state"])
             elif path != "/__test__/state":
                 return self._send_json({"ok": False}, 404)
             self._send_json({"ok": True, "opens": len(factory.calls), "scriptDirectory": script_directory,
@@ -63,7 +65,7 @@ def main():
         script_directory = Path(directory).as_posix()
         if os.name == "nt":
             script_directory = "/" + script_directory[0].lower() + script_directory[2:]
-        tool = SerialMonitorTool(directory, open_port, fake_ports, str(Path(directory) / "logs"))
+        tool = SerialMonitorManager(directory, open_port, fake_ports, str(Path(directory) / "logs"))
         registry = server.Registry(directory, [])
         registry.tools, registry.order = {tool.id: tool}, [tool.id]
         server.registry = registry

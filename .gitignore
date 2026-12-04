@@ -35,3 +35,9 @@ config/serial_monitor.json
 config/serial_monitor.scripts.json
 config/serial_monitor.macros.json
 serial_scripts/
+
+# Independent serial terminal tabs.
+config/serial_monitor.channels.json
+config/serial_monitor.transfer.json
+config/serial_monitor.file-presets.json
+config/serial_channels/

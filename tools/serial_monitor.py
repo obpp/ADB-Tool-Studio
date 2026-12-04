@@ -17,8 +17,9 @@ from logging.handlers import RotatingFileHandler
 import apppaths
 from toolbase import Tool, STATUS_RUNNING
 from tools.serial_presets import SerialPresets
-from tools.serial_scripts import SerialScripts, MAX_SCRIPT_BYTES
 from tools.serial_macros import SerialMacros
+from tools.serial_transfer import SerialTransfer
+from tools.serial_file_presets import SerialFilePresets
 
 
 MAX_BUFFER = 256 * 1024
@@ -100,17 +101,16 @@ class SerialMonitorTool(Tool):
         self._writes = OrderedDict()
         self._session_config = None
         self._log_path = ""
-        self.scripts = None
         self.macros = None
         self.presets = None
+        self.transfer = None
+        self.file_presets = None
         super().__init__(app_dir)
-        self.scripts = SerialScripts(self)
         self.macros = SerialMacros(app_dir, MAX_INPUT)
         self.presets = SerialPresets(app_dir)
+        self.transfer = SerialTransfer(self)
+        self.file_presets = SerialFilePresets(app_dir)
 
-    def body_limit(self, action):
-        # A JSON-escaped UTF-8 script can expand up to six times in the request.
-        return MAX_SCRIPT_BYTES * 6 + 65536 if action in ("scripts/save", "scripts/run") else None
 
     def default_config(self):
         return {"port": "", "baudrate": 115200, "bytesize": 8, "parity": "N",
@@ -190,8 +190,10 @@ class SerialMonitorTool(Tool):
                     "lastSeq": self._rx_seq, "trimmed": self._trimmed,
                     "bufferBytes": self._frame_bytes, "bufferLimit": MAX_BUFFER,
                     "logPath": self._log_path, "connection": self._session_config,
-                    "scriptJob": self.scripts.snapshot() if self.scripts else {"active": False, "phase": "idle"},
-                    "macroRevision": self.macros.revision if self.macros else 0}
+                    "macroRevision": self.macros.revision if self.macros else 0,
+                    "transferJob": self.transfer.snapshot() if self.transfer else {},
+                    "transferSettings": dict(self.transfer.settings) if self.transfer else {},
+                    "filePresetRevision": self.file_presets.revision if self.file_presets else 0}
 
     def snapshot(self, include_history=False):
         with self.lock:
@@ -240,8 +242,6 @@ class SerialMonitorTool(Tool):
                 return False, "请先加入共享会话"
             if self.is_alive():
                 return False, "串口已经连接或正在连接，请直接查看共享终端"
-            if self.scripts.job["active"]:
-                return False, "前一个串口脚本正在收尾，请稍后重新连接"
             cfg = dict(self.config)
             incoming = options.get("config", {})
             if not isinstance(incoming, dict):
@@ -270,8 +270,8 @@ class SerialMonitorTool(Tool):
             return super().start({})
 
     def on_stop(self):
-        if self.scripts:
-            self.scripts.abort_connection()
+        if self.transfer:
+            self.transfer.abort_connection()
         with self.lock:
             port = self._port
         if port is not None:
@@ -287,13 +287,15 @@ class SerialMonitorTool(Tool):
             self.stop_event.set()
             self.on_stop()
             self.thread.join(timeout=3)
-        if self.scripts:
-            self.scripts.cleanup()
+        if self.transfer:
+            self.transfer.cleanup()
 
     def _record(self, data, sid):
         with self.lock:
             if sid != self._session_id:
                 return
+            if self.transfer:
+                self.transfer.feed(data, sid)
             self._rx_seq += 1
             frame = {"sessionId": sid, "seq": self._rx_seq, "ts": time.time(),
                      "data": base64.b64encode(data).decode("ascii"), "size": len(data)}
@@ -303,12 +305,10 @@ class SerialMonitorTool(Tool):
                 self._frame_bytes -= self._frames.popleft()["size"]
                 self._trimmed = True
             self.stats["rxBytes"] += len(data)
-            if self.scripts:
-                self.scripts.feed(data, sid)
             self._broadcast("serial", frame)
 
     def write_bytes(self, payload, client_id, name):
-        """Caller holds self.lock, shared by manual input and script transport."""
+        """Caller holds the channel lock while writing terminal input."""
         try:
             count = self._port.write(payload)
             if count != len(payload):
@@ -379,6 +379,8 @@ class SerialMonitorTool(Tool):
                     self.stats["consecutiveFailures"] = 1
                 self.log("err", message)
         finally:
+            if self.transfer:
+                self.transfer.abort_connection()
             if handler:
                 tail = decoder.decode(b"", final=True)
                 if tail:
@@ -397,6 +399,10 @@ class SerialMonitorTool(Tool):
 
     def _state_reply(self, ok=True, error="", **fields):
         return {"ok": ok, "error": error, "state": self.snapshot(), **fields}
+
+    @staticmethod
+    def body_limit(action):
+        return 3 * 1024 * 1024 if action in ("files/run", "file-presets/save") else 2 * 1024 * 1024
 
     def api(self, action, raw, data, query):
         if action == "ports":
@@ -425,8 +431,25 @@ class SerialMonitorTool(Tool):
             return result
         if action.startswith("presets/"):
             return self.presets.api(action, data)
+        if action == "file-presets/run":
+            try:
+                with self.lock:
+                    self.transfer._check_owner(data)
+                    preset = self.file_presets.execution(data.get("id"))
+                    return self.transfer.api("files/run", {**data, **preset})
+            except (ValueError, TypeError, UnicodeError) as exc:
+                return {"ok": False, "error": str(exc)}, 409
+            except OSError:
+                return {"ok": False, "error": "预设脚本副本不可读取，请编辑预设重新选择文件"}, 400
+        if action.startswith("file-presets/"):
+            result = self.file_presets.api(action, data)
+            if result and result[0].get("ok") and action != "file-presets/list":
+                self.publish_state()
+            return result
+        if action.startswith("files/"):
+            return self.transfer.api(action, data)
         if action.startswith("scripts/"):
-            return self.scripts.api(action, data)
+            return {"ok": False, "error": "串口 Shell 脚本功能已移除，请使用快捷宏或终端输入"}, 410
         with self.lock:
             client = self._client(data)
             cid = client["id"]
@@ -480,8 +503,6 @@ class SerialMonitorTool(Tool):
                 return self._state_reply(), 200
             if self._port is None or self._phase != "connected":
                 return self._state_reply(False, "请等待串口连接完成后再输入"), 409
-            if not self.scripts.input_allowed():
-                return self._state_reply(False, "脚本正在传输和校验，完成后可继续在终端输入"), 409
             try:
                 encoded = data.get("data")
                 if not isinstance(encoded, str) or len(encoded) > MAX_INPUT * 2:
@@ -501,13 +522,15 @@ class SerialMonitorTool(Tool):
                 if previous[0] != digest:
                     return {"ok": False, "error": "输入请求编号重复但内容不同"}, 409
                 return {"ok": True, "bytesSent": previous[1], "duplicate": True}, 200
+            if payload != b"\x03" and not self.transfer.input_allowed():
+                return self._state_reply(False, "正在传送脚本，请等待复制完成后再输入；可使用停止或 Ctrl+C"), 409
             try:
                 count = self.write_bytes(payload, cid, client["name"])
             except OSError:
                 return self._state_reply(False, self._last_error), 500
-            self._writes[key] = (digest, count)
             if payload == b"\x03":
-                self.scripts.manual_interrupt()
+                self.transfer.manual_interrupt()
+            self._writes[key] = (digest, count)
             while len(self._writes) > 256:
                 self._writes.popitem(last=False)
             return {"ok": True, "bytesSent": count, "duplicate": False}, 200

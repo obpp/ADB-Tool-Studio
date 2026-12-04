@@ -1,15 +1,17 @@
 (function () {
   'use strict';
   var ADB = window.ADB, $ = ADB.$;
-  var client = new ADB.ToolClient('serial_monitor');
+  var channelId = new URLSearchParams(location.search).get('channelId') || '';
+  var client = new ADB.ToolClient('serial_monitor', channelId ? { channelId: channelId } : null);
+  function layoutKey(key) { return channelId ? key + ':' + channelId : key; }
   var events = new ADB.LogConsole($('#event-log'), null, { max: 160 });
   var credentials = null, state = null, sessionId = '', cursor = 0;
   var dirty = false, joining = null, recovering = null, pendingFrames = [];
   var renderQueue = [], rendering = false, replaying = false, epoch = 0;
   var txChain = Promise.resolve(), writeCounter = 0, ownerId = null, previousPhase = '';
-  var selectedScript = '', scriptDirty = false, scriptSubmitting = false;
   var selectedPreset = '', presetItems = [], presetSaving = false;
   var clipboardBusy = false, intentionalPaste = false;
+  var transferUI = null;
   var macroItems = [], macroRevision = -1, macroLoading = null, editingMacroId = '', macroSaving = false;
   var macroEndings = { none: '', cr: '\r', lf: '\n', crlf: '\r\n' };
   var terminal = new Terminal({ fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
@@ -29,12 +31,14 @@
 
   var workspace = $('.serial-workspace'), splitter = $('#serial-splitter');
   var consolePane = $('#serial-console'), paramsWidth = 240, resizeStart = null;
+  var paramsPane = $('#serial-params'), paramsToggle = $('#btn-toggle-serial-params'), paramsHidden = false;
   try {
-    var savedWidth = Number(localStorage.getItem('serial-params-width'));
+    var savedWidth = Number(localStorage.getItem(layoutKey('serial-params-width')));
     if (savedWidth >= 210 && savedWidth <= 400) paramsWidth = savedWidth;
+    paramsHidden = localStorage.getItem(layoutKey('serial-params-hidden')) === '1';
   } catch (e) { /* optional layout preference */ }
   function setParamsWidth(value, save) {
-    if (matchMedia('(max-width: 760px)').matches) return;
+    if (paramsHidden || matchMedia('(max-width: 760px)').matches) return;
     var css = getComputedStyle(workspace);
     var available = workspace.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
     var maximum = Math.max(210, Math.min(400, available - 384 - 8 - 2 * parseFloat(css.columnGap)));
@@ -44,7 +48,7 @@
     splitter.setAttribute('aria-valuemax', String(Math.round(maximum)));
     splitter.setAttribute('aria-valuenow', String(Math.round(paramsWidth)));
     if (save) {
-      try { localStorage.setItem('serial-params-width', String(paramsWidth)); } catch (e) { /* optional */ }
+      try { localStorage.setItem(layoutKey('serial-params-width'), String(paramsWidth)); } catch (e) { /* optional */ }
     }
   }
   function finishResize() {
@@ -52,6 +56,20 @@
     resizeStart = null;
     document.body.classList.remove('serial-resizing');
     setParamsWidth(paramsWidth, true);
+  }
+  function setParamsHidden(hidden, save) {
+    finishResize();
+    paramsHidden = hidden;
+    paramsPane.hidden = hidden;
+    splitter.hidden = hidden;
+    workspace.classList.toggle('is-params-hidden', hidden);
+    paramsToggle.textContent = hidden ? '显示参数' : '隐藏参数';
+    paramsToggle.setAttribute('aria-expanded', String(!hidden));
+    if (!hidden) setParamsWidth(paramsWidth, false);
+    if (save) {
+      try { localStorage.setItem(layoutKey('serial-params-hidden'), hidden ? '1' : '0'); } catch (e) { /* optional */ }
+    }
+    requestAnimationFrame(fitTerminal);
   }
   splitter.addEventListener('pointerdown', function (event) {
     if (event.button !== 0) return;
@@ -74,11 +92,14 @@
   });
   window.addEventListener('resize', function () { setParamsWidth(paramsWidth, false); });
   setParamsWidth(paramsWidth, false);
+  setParamsHidden(paramsHidden, false);
+  paramsToggle.addEventListener('click', function () { setParamsHidden(!paramsHidden, true); });
   $('#btn-maximize-terminal').addEventListener('click', function () {
     var expanded = consolePane.classList.toggle('is-expanded');
     this.textContent = expanded ? '还原' : '最大化';
     this.title = expanded ? '恢复参数区与终端布局' : '让终端占满窗口';
     this.setAttribute('aria-pressed', String(expanded));
+    paramsToggle.disabled = expanded;
     ['#sidebar', '.nameplate', '.pane-params'].forEach(function (selector) { $(selector).inert = expanded; });
     splitter.inert = expanded;
     requestAnimationFrame(fitTerminal);
@@ -87,7 +108,7 @@
   var stage = $('#serial-stage'), heightSplitter = $('#serial-height-splitter');
   var terminalHeight = null, heightStart = null;
   try {
-    var savedHeight = Number(localStorage.getItem('serial-terminal-height'));
+    var savedHeight = Number(localStorage.getItem(layoutKey('serial-terminal-height')));
     if (savedHeight >= 120 && savedHeight <= 1600) terminalHeight = savedHeight;
   } catch (e) { /* optional layout preference */ }
   function updateHeightAria() {
@@ -107,8 +128,8 @@
     }
     if (save) {
       try {
-        if (terminalHeight === null) localStorage.removeItem('serial-terminal-height');
-        else localStorage.setItem('serial-terminal-height', String(terminalHeight));
+        if (terminalHeight === null) localStorage.removeItem(layoutKey('serial-terminal-height'));
+        else localStorage.setItem(layoutKey('serial-terminal-height'), String(terminalHeight));
       } catch (e) { /* optional */ }
     }
     updateHeightAria();
@@ -146,7 +167,7 @@
   var macroPanel = $('#serial-macros'), macroSplitter = $('#serial-macro-splitter');
   var macroWidth = 164, renderedMacroWidth = 164, macroResizeStart = null;
   try {
-    var savedMacroWidth = localStorage.getItem('serial-macro-width');
+    var savedMacroWidth = localStorage.getItem(layoutKey('serial-macro-width'));
     if (savedMacroWidth !== null && savedMacroWidth !== '' && Number(savedMacroWidth) >= 0 && Number(savedMacroWidth) <= 400) {
       macroWidth = Number(savedMacroWidth);
     }
@@ -154,14 +175,13 @@
   function setMacroWidth(value, save) {
     macroWidth = value < 80 ? 0 : Math.max(132, Math.min(400, value));
     var mobile = matchMedia('(max-width: 760px)').matches;
-    var scripts = consolePane.getAttribute('data-view') === 'scripts';
-    macroSplitter.hidden = mobile || scripts;
-    macroPanel.hidden = scripts || (!mobile && macroWidth === 0);
+    macroSplitter.hidden = mobile;
+    macroPanel.hidden = !mobile && macroWidth === 0;
     updateMacroToggle();
     if (save) {
-      try { localStorage.setItem('serial-macro-width', String(macroWidth)); } catch (e) { /* optional */ }
+      try { localStorage.setItem(layoutKey('serial-macro-width'), String(macroWidth)); } catch (e) { /* optional */ }
     }
-    if (mobile || scripts) return;
+    if (mobile) return;
     var maximum = Math.max(132, Math.min(400, stage.clientWidth - 220 - 12));
     renderedMacroWidth = Math.min(maximum, macroWidth);
     stage.style.setProperty('--serial-macro-width', renderedMacroWidth + 'px');
@@ -234,11 +254,12 @@
       state.extra.controller && state.extra.controller.clientId === credentials.clientId);
   }
   function canInput() {
-    var job = state && state.extra.scriptJob;
-    return canWrite() && (!job || !job.active || job.phase === 'running');
+    var job = state && state.extra.transferJob;
+    return canWrite() && !(transferUI && transferUI.busy()) &&
+      !(job && job.active && job.phase !== 'running');
   }
   function signed(body) {
-    return Object.assign({}, body || {}, credentials || {}, { sessionId: sessionId });
+    return Object.assign({}, body || {}, credentials || {}, { sessionId: sessionId, channelId: channelId });
   }
   function post(action, body) {
     if (!credentials) return Promise.reject(new Error('正在加入共享会话，请稍后重试'));
@@ -318,6 +339,10 @@
   }
   function renderState(next) {
     if (!next || !next.extra) return;
+    // A POST reply may arrive ahead of a queued SSE state. Keep the newer transfer result.
+    var previousJob = state && state.extra.transferJob, nextJob = next.extra.transferJob;
+    if (state && state.extra.sessionId === next.extra.sessionId && previousJob && nextJob &&
+        (previousJob.revision || 0) > (nextJob.revision || 0)) next.extra.transferJob = previousJob;
     state = next;
     var extra = next.extra, active = next.status !== 'idle', connected = extra.connected;
     if (sessionId !== extra.sessionId) resetStream(extra.sessionId, extra.firstSeq);
@@ -337,9 +362,10 @@
     controlBtn.title = owns
       ? '交还写入控制权，其他窗口可以输入'
       : '取得写入控制权后才能向板子发送命令';
-    ['#send-text', '#btn-send', '#btn-enter', '#btn-interrupt'].forEach(function (id) { $(id).disabled = !canInput(); });
+    ['#send-text', '#btn-send', '#btn-enter'].forEach(function (id) { $(id).disabled = !canInput(); });
+    $('#btn-interrupt').disabled = !canWrite();
     terminal.options.disableStdin = !canInput();
-    renderScriptState();
+    if (transferUI) transferUI.render(next);
     renderMacroAccess();
     if (credentials && extra.macroRevision > macroRevision && !macroLoading) refreshMacros();
     $('#control-status').setAttribute('data-owner', canWrite() ? 'self' : 'other');
@@ -370,6 +396,10 @@
     previousPhase = extra.phase;
     if (credentials && extra.lastSeq > cursor && !recovering) recover();
   }
+  transferUI = new ADB.SerialTransfer({ post: post, canWrite: canWrite, fail: fail, state: renderState,
+    joined: function () { return !!credentials; }, notice: function (message) { show(message, 'ok'); },
+    generation: function () { return { sessionId: sessionId, epoch: epoch }; },
+    before: function () { return txChain; }, changed: function () { if (state) renderState(state); } });
   client.onState(renderState);
   client.onLog(function (entry) { events.append(entry); });
   var source = client.connect(function (snap) {
@@ -400,9 +430,9 @@
       if (!data.ok) throw new Error(data.error || '无法加入会话');
       credentials = { clientId: data.clientId, token: data.token };
       macroRevision = -1;
+      transferUI.onJoin();
       renderState(data.state);
       refreshMacros();
-      refreshScripts().catch(fail);
       refreshPresets();
       if (!data.state.extra.error) show('已加入共享会话。关闭页面不会断开串口。', '');
     }).catch(fail).finally(function () { joining = null; });
@@ -626,14 +656,15 @@
   });
 
   function enqueueInput(data) {
-    if (!canInput() || !data.length) return Promise.resolve(false);
+    var interrupt = data.length === 1 && data[0] === 3;
+    if (!(interrupt ? canWrite() : canInput()) || !data.length) return Promise.resolve(false);
     var expectedEpoch = epoch, expectedSession = sessionId;
     var chunks = [], sent = 0;
     for (var offset = 0; offset < data.length; offset += 4096) chunks.push(data.slice(offset, offset + 4096));
     chunks.forEach(function (chunk) {
       var id = credentials.clientId.slice(0, 12) + '_' + (++writeCounter);
       txChain = txChain.then(function () {
-        if (expectedEpoch !== epoch || expectedSession !== sessionId || !canInput()) return;
+        if (expectedEpoch !== epoch || expectedSession !== sessionId || !(interrupt ? canWrite() : canInput())) return;
         return post('input', { data: encode(chunk), writeId: id }).then(function (result) { sent += result.bytesSent; });
       }).catch(function (err) { epoch++; fail(err); });
     });
@@ -649,7 +680,11 @@
   $('#terminal').addEventListener('click', function () { terminal.focus(); });
 
   function nativeClipboard(method) {
-    var api = window.pywebview && window.pywebview.api;
+    var bridge = window.pywebview;
+    if (!bridge && window.parent !== window) {
+      try { bridge = window.parent.pywebview; } catch (e) { /* same-origin embedding only */ }
+    }
+    var api = bridge && bridge.api;
     return api && typeof api[method] === 'function' ? api : null;
   }
   var copiedSelection = '', copyTimer = 0;
@@ -680,14 +715,12 @@
   });
   function pasteTerminalClipboard() {
     if (!canInput()) {
-      show(canWrite() ? '脚本正在传输或校验，暂时不能粘贴。' : '当前为观察模式，请先取得控制权再粘贴。', 'error');
+      show('当前为观察模式，请先取得控制权再粘贴。', 'error');
       return;
     }
     if (clipboardBusy) return;
     var expectedEpoch = epoch, expectedSession = sessionId;
     var expectedClient = credentials.clientId;
-    var job = state.extra.scriptJob || {};
-    var expectedJob = job.id, expectedPhase = job.phase;
     var bridge = nativeClipboard('read_clipboard'), operation;
     clipboardBusy = true;
     if (bridge) operation = bridge.read_clipboard().then(function (result) {
@@ -697,9 +730,8 @@
     else if (navigator.clipboard && navigator.clipboard.readText) operation = navigator.clipboard.readText();
     else operation = Promise.reject(new Error('剪贴板不可用'));
     operation.then(function (text) {
-      var currentJob = state && state.extra.scriptJob || {};
       if (!canInput() || epoch !== expectedEpoch || sessionId !== expectedSession ||
-          credentials.clientId !== expectedClient || currentJob.id !== expectedJob || currentJob.phase !== expectedPhase) {
+          credentials.clientId !== expectedClient) {
         show('控制权或终端状态已变化，未粘贴；确认后请重试。', 'error'); return;
       }
       if (typeof text !== 'string' || !text.length) { show('剪贴板中没有文本。', ''); return; }
@@ -735,7 +767,7 @@
   $('#btn-enter').addEventListener('click', function () { enqueueInput(new Uint8Array([13])); });
   $('#btn-interrupt').addEventListener('click', function () { enqueueInput(new Uint8Array([3])); });
   $('#btn-clear-terminal').addEventListener('click', function () { terminal.clear(); });
-  $('#btn-share').addEventListener('click', function () { ADB.copyText(location.href, $('#share-status'), '已复制，在本机其他窗口打开即可'); });
+  $('#btn-share').addEventListener('click', function () { ADB.copyText(location.origin + '/serial-monitor?channelId=' + encodeURIComponent(channelId), $('#share-status'), '已复制当前串口共享地址'); });
   $('#btn-copy-log-path').addEventListener('click', function () { if (state.extra.logPath) ADB.copyText(state.extra.logPath, $('#log-copy-status'), '已复制'); });
   $('#btn-export').addEventListener('click', function () {
     post('output', { after: 0 }).then(function (data) {
@@ -747,21 +779,6 @@
       show(data.trimmed ? '已导出最近接收缓冲；更早内容请查看本地滚动日志。' : '已导出接收缓冲。', 'ok');
     }).catch(fail);
   });
-
-  function setView(view) {
-    var scripts = view === 'scripts';
-    $('.serial-console-pane').setAttribute('data-view', view);
-    $('#terminal').hidden = scripts;
-    $('#serial-script-view').hidden = !scripts;
-    setMacroWidth(macroWidth, false);
-    heightSplitter.hidden = scripts;
-    $('#serial-terminal-controls').hidden = scripts;
-    $('#tab-terminal').setAttribute('aria-selected', String(!scripts));
-    $('#tab-scripts').setAttribute('aria-selected', String(scripts));
-    if (!scripts) requestAnimationFrame(fitTerminal);
-  }
-  $('#tab-terminal').addEventListener('click', function () { setView('terminal'); });
-  $('#tab-scripts').addEventListener('click', function () { setView('scripts'); });
 
   function renderMacroAccess() {
     $('#btn-macro-add').disabled = !credentials;
@@ -850,111 +867,26 @@
       applyMacros(data); $('#serial-macro-dialog').close();
     }).catch(macroEditorError).finally(function () { macroSaving = false; $('#btn-macro-delete').disabled = false; });
   });
-  function renderScriptState() {
-    var job = state && state.extra.scriptJob || { active: false, phase: 'idle' };
-    $('#btn-script-run').disabled = !canWrite() || job.active || scriptSubmitting || !$('#serial-script-content').value.trim();
-    $('#btn-script-cancel').disabled = !canWrite() || !job.active;
-    $('#btn-script-save').disabled = !credentials || !$('#serial-script-content').value.trim();
-    $('#btn-script-delete').disabled = !selectedScript || (job.active && job.scriptId === selectedScript);
-    $('#serial-script-job').hidden = !job.id;
-    $('#serial-script-job').setAttribute('data-phase', job.phase);
-    var titles = { preparing: '准备传输', uploading: '正在传输', starting: '启动脚本', running: '正在执行',
-      completed: '执行完成', failed: '执行失败', cancelled: '任务已停止', timeout: '任务超时' };
-    if (job.id) $('#serial-script-progress').textContent = job.name + ' · ' + (titles[job.phase] || job.phase) +
-      (job.active && job.phase !== 'running' ? ' · ' + bytes(job.uploadedBytes) + ' / ' + bytes(job.totalBytes) : '') +
-      (job.exitCode !== null ? ' · 退出码 ' + job.exitCode : '') + (job.error ? ' · ' + job.error : '');
-  }
-  function fillScriptList(items) {
-    var list = $('#serial-script-library');
-    list.textContent = '';
-    var draft = document.createElement('option'); draft.value = ''; draft.textContent = '临时脚本（未保存）'; list.appendChild(draft);
-    (items || []).forEach(function (item) {
-      var option = document.createElement('option'); option.value = item.id;
-      option.textContent = item.name + ' · ' + bytes(item.size); list.appendChild(option);
-    });
-    if (selectedScript && !(items || []).some(function (item) { return item.id === selectedScript; })) {
-      selectedScript = ''; scriptDirty = true;
-      $('#serial-script-editor-status').textContent = '原脚本已从库中移除，当前内容可另存。';
+  window.serialSession = {
+    requestClose: function () {
+      if (!credentials) return Promise.resolve(false);
+      var running = state && state.status !== 'idle';
+      if (running && !canWrite()) { show('请先取得控制权，再断开并关闭这个串口标签。', 'error'); return Promise.resolve(false); }
+      if (running && !window.confirm('断开当前串口并关闭标签？其他串口继续运行。')) return Promise.resolve(false);
+      var deadline = Date.now() + 5000;
+      function waitStopped() {
+        return ADB.getJSON(client.url('state')).then(function (next) {
+          renderState(next);
+          if (next.status === 'idle') return;
+          if (Date.now() > deadline) throw new Error('串口正在断开，请稍后再关闭标签');
+          return new Promise(function (resolve) { setTimeout(resolve, 100); }).then(waitStopped);
+        });
+      }
+      return (running ? post('stop').then(waitStopped) : Promise.resolve())
+        .then(function () { return post('channels/close'); })
+        .then(function () { return true; }).catch(function (err) { fail(err); return false; });
     }
-    list.value = selectedScript;
-    renderScriptState();
-  }
-  function refreshScripts() {
-    return post('scripts/list').then(function (data) { fillScriptList(data.scripts); });
-  }
-  function loadScript(script) {
-    selectedScript = script.id || '';
-    $('#serial-script-name').value = script.name || 'script.sh';
-    $('#serial-script-content').value = script.content || '';
-    $('#serial-script-library').value = selectedScript;
-    scriptDirty = false;
-    $('#serial-script-editor-status').textContent = selectedScript ? '已从脚本库载入。' : '临时脚本仅在本页保留。';
-    renderScriptState();
-  }
-  function mayReplaceScript() {
-    return !scriptDirty || window.confirm('当前脚本有未保存修改，是否放弃这些修改？');
-  }
-  ['#serial-script-content', '#serial-script-name'].forEach(function (id) {
-    $(id).addEventListener('input', function () {
-      scriptDirty = true; $('#serial-script-editor-status').textContent = '有未保存修改；执行会使用编辑器当前内容。'; renderScriptState();
-    });
-  });
-  $('#btn-script-refresh').addEventListener('click', function () { refreshScripts().catch(fail); });
-  $('#btn-script-new').addEventListener('click', function () { if (mayReplaceScript()) loadScript({}); });
-  $('#serial-script-library').addEventListener('change', function () {
-    var id = this.value;
-    if (!mayReplaceScript()) { this.value = selectedScript; return; }
-    if (!id) { loadScript({}); return; }
-    post('scripts/get', { id: id }).then(function (data) { loadScript(data.script); }).catch(fail);
-  });
-  $('#btn-script-save').addEventListener('click', function () {
-    post('scripts/save', { id: selectedScript, name: $('#serial-script-name').value,
-      content: $('#serial-script-content').value }).then(function (data) {
-      selectedScript = data.script.id; fillScriptList(data.scripts); loadScript(data.script);
-      $('#serial-script-editor-status').textContent = '已保存到脚本库。';
-    }).catch(fail);
-  });
-  $('#btn-script-delete').addEventListener('click', function () {
-    if (!selectedScript || !window.confirm('删除脚本库中的这个脚本？')) return;
-    post('scripts/delete', { id: selectedScript }).then(function (data) {
-      loadScript({}); fillScriptList(data.scripts);
-    }).catch(fail);
-  });
-  $('#btn-script-import').addEventListener('click', function () {
-    if (mayReplaceScript()) $('#serial-script-files').click();
-  });
-  $('#serial-script-files').addEventListener('change', function () {
-    var files = Array.from(this.files || []), last = null;
-    this.value = '';
-    files.reduce(function (chain, file) {
-      return chain.then(function () {
-        if (file.size > 2 * 1024 * 1024) throw new Error(file.name + ' 超过单个脚本 2 MB 的导入上限');
-        return file.arrayBuffer().then(function (buffer) {
-          var content;
-          try { content = new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
-          catch (err) { throw new Error(file.name + ' 不是 UTF-8 文本，请转换编码后导入'); }
-          return post('scripts/save', { name: file.name, content: content });
-        }).then(function (data) { last = data.script; fillScriptList(data.scripts); });
-      });
-    }, Promise.resolve()).then(function () {
-      if (last) { loadScript(last); $('#serial-script-editor-status').textContent = '已导入 ' + files.length + ' 个脚本。'; }
-    }).catch(fail);
-  });
-  $('#btn-script-run').addEventListener('click', function () {
-    if (scriptSubmitting || !canWrite()) return;
-    var timeout = Number($('#serial-script-timeout').value);
-    if (!Number.isFinite(timeout) || timeout < 0) { fail(new Error('超时须为非负秒数，0 表示不限时')); return; }
-    scriptSubmitting = true; renderScriptState(); setView('terminal');
-    post('scripts/run', { scriptId: selectedScript, name: $('#serial-script-name').value,
-      content: $('#serial-script-content').value, interpreter: $('#serial-script-interpreter').value,
-      args: $('#serial-script-args').value, remoteDir: $('#serial-script-directory').value,
-      timeout: timeout, requestId: credentials.clientId.slice(0, 12) + '_script_' + (++writeCounter) })
-      .catch(fail).finally(function () { scriptSubmitting = false; renderScriptState(); });
-  });
-  $('#btn-script-cancel').addEventListener('click', function () {
-    var job = state && state.extra.scriptJob;
-    if (job && job.active) post('scripts/cancel', { jobId: job.id }).catch(fail);
-  });
+  };
   function updateTheme() {
     var css = getComputedStyle(document.documentElement);
     terminal.options.theme = { background: css.getPropertyValue('--sunk').trim(),

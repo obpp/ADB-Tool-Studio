@@ -163,7 +163,7 @@ class PageApi(object):
             current = urlparse(window.get_current_url() or "")
             expected = urlparse(self._origin)
             if (not expected.netloc or current.scheme != expected.scheme or current.netloc != expected.netloc
-                    or current.path.rstrip("/") not in ("/serial-monitor", "/static/serial-monitor.html")):
+                    or current.path.rstrip("/") not in ("/serial-monitor", "/static/serial-monitor.html", "/serial-session", "/static/serial-session.html")):
                 return {"ok": False, "error": "剪贴板仅供本机串口终端页面使用"}
             from System import Action
             from System.Windows.Forms import Clipboard, TextDataFormat

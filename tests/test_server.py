@@ -155,7 +155,7 @@ class ServerConnectionTest(unittest.TestCase):
         self.assertIn("串口模式", payload["error"])
 
     def test_serial_running_does_not_block_mode_switch(self):
-        tool = server.registry.get("serial_monitor")
+        tool = server.registry.get("serial_monitor").resolve_channel()
         tool.status = "running"
         try:
             status, payload = self.call("POST", "/api/connection",

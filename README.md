@@ -505,7 +505,9 @@ adb -s <序列号> shell "reboot"
 
 ### 6. 串口监控与共享会话（`/serial-monitor`）
 
-连接板子串口，支持终端输入、选中自动复制 / 右键粘贴、快捷宏、接收日志、Shell 脚本和串口会话预设；
+连接板子串口，支持终端输入、选中自动复制 / 右键粘贴、快捷宏、接收日志、多串口标签和会话预设；
+支持填写 Windows / 板子脚本路径或拖入文件，复制到指定目录并执行，显示进度、退出码并保留副本。
+右侧可保存脚本文件预设，像宏一样一键执行，支持编辑、导入文件副本和跨窗口共用。
 配套的「HTTP 隧道」可把本机 HTTP 服务端口反向映射到远程服务器。
 人和 AI 可同时监控，通过交接控制权轮流发送；服务器也可经 SSH 隧道接入。
 
@@ -536,7 +538,7 @@ AI 操作说明见 [adb-tools-serial 技能](ai-skills/adb-tools-serial/SKILL.md
   直接认它当数据目录。切换前会列出里面找到的子目录和文件数；只写指针，
   **不复制、也不修改**那个目录。目录必须已经存在，且至少含有下面一个子目录。
 
-- 数据目录内容：`config/`（参数、预设、清单）、`scripts/`、`serial_scripts/`（串口脚本库）、`files/`（推送文件副本）、`logs/`
+- 数据目录内容：`config/`（参数、预设、清单）、`scripts/`、`serial_scripts/`（保留的旧版串口脚本数据）、`files/`（推送文件副本）、`logs/`
 - 指针文件 `data_dir.json` 永远留在**默认**数据目录里；它不跟着搬，否则下次启动就找不到新位置
 - 切换**立即生效**：后端重建工具实例，新配置从新目录读；桌面版的 `app.log` 也会改写到新目录
 - 有工具正在运行 / 停止中时不允许切换，先点侧边栏的「全部停止」
@@ -635,12 +637,11 @@ SSE 在通用事件外增加 `serial`（带序号的原始接收块）和 `seria
 令牌仅存在页面内存中，不出现在广播或公共状态里；`config` 通用接口不接受串口参数更新，
 参数随 `start` 一起验证并应用。上述接口为本机页面内部使用，其他工具的接口保持原样。
 
-串口脚本接口同样使用窗口凭证：`scripts/list`、`scripts/get`（`id`）、`scripts/save`
-（`id` 可空、`name`、`content`）、`scripts/delete`（`id`）管理脚本库。`scripts/run`
-携带 `sessionId`、`requestId`（每次有意执行的新编号）、`content` 或 `scriptId`，以及可选的
-`interpreter`、`args`、`remoteDir`、`timeout`；`scripts/cancel` 携带 `sessionId` 和 `jobId`。
-执行/停止都要求当前控制权。任务状态在 `extra.scriptJob` 中推送，包含阶段、字节进度和
-最终 `exitCode`，不广播脚本内容或参数。重复的同一执行请求不会再次启动脚本。
+多串口标签通过 `GET /api/serial_monitor/channels` 列举，`channels/create` 创建空标签，
+`channels/close` 在断开后关闭标签。其他串口请求带 `channelId`，SSE 和状态通过同名查询参数选择。
+每个标签独立管理 COM、控制权和接收缓存；同一端口不能在两个标签重复打开。
+串口 `scripts/*` 已移除并返回 410，旧脚本数据保留供迁移。
+文件执行走 `files/run`、`files/status`、`files/cancel`，同样按标签、控制权和连接代次检查，格式见 [HTTP 参考](ai-skills/adb-tools-serial/references/http-api.md)。
 
 快捷宏接口使用同一窗口凭证：`macros/list` 返回 `{macros,revision}`；`macros/save` 接收
 `id`（新增时为空）、`name`、`content`、`ending`（`none` / `cr` / `lf` / `crlf`）；

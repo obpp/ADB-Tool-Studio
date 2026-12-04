@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>串口会话 · ADB Tool Studio</title>
+<script src="/static/serial-embed.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+<link rel="stylesheet" href="/static/serial-monitor.css">
+</head>
+<body data-tool="serial_monitor">
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main">
+    <header class="nameplate">
+      <div class="nameplate-line">
+        <span id="badge" class="badge" data-tone="idle" aria-live="polite"><span class="badge-icon">■</span><span class="badge-text">未连接</span></span>
+        <h1>串口监控</h1>
+        <span class="plate-sep">·</span>
+        <span class="plate-meta" id="meta-port">—</span>
+        <span class="plate-uptime" id="meta-uptime">—</span>
+        <span class="actions">
+          <button id="btn-share" class="btn ghost small" type="button">复制共享地址</button>
+          <span id="share-status" class="form-status" role="status"></span>
+        </span>
+      </div>
+      <p class="nameplate-desc" id="tool-desc"></p>
+      <p id="serial-status" class="serial-status" role="status">正在加入共享会话…</p>
+      <div class="serial-connect-actions">
+        <button id="btn-connect" class="btn primary" type="button" disabled>连接并取得控制权</button>
+        <button id="btn-disconnect" class="btn danger" type="button" disabled>断开串口</button>
+      </div>
+    </header>
+    <div class="rule"></div>
+    <div class="workspace serial-workspace">
+      <section id="serial-params" class="pane pane-params">
+        <details class="group">
+          <summary class="pane-head"><h2 class="pane-title">会话预设</h2></summary>
+          <ul id="serial-preset-list" class="serial-preset-list" aria-label="已保存的串口会话">
+            <li class="hint">还没有保存的会话</li>
+          </ul>
+          <p class="hint">双击预设直接连接；单击只填入下面的参数。</p>
+          <div class="serial-preset-actions">
+            <button id="btn-preset-save" class="btn ghost small" type="button">保存当前为预设</button>
+            <button id="btn-preset-new" class="btn ghost small" type="button">新建</button>
+            <button id="btn-preset-delete" class="btn ghost small" type="button" disabled>删除</button>
+          </div>
+        </details>
+        <details class="group" open>
+          <summary class="pane-head"><h2 class="pane-title">串口参数</h2></summary>
+          <form id="serial-config" class="config-grid">
+            <div class="field span-2">
+              <label class="field-label" for="cfg-port">串口</label>
+              <span class="field-inline"><input id="cfg-port" type="text" list="serial-ports" autocomplete="off" placeholder="选择或填写端口"><button id="btn-refresh-ports" class="btn ghost small" type="button">刷新</button></span>
+              <datalist id="serial-ports"></datalist>
+              <span id="ports-status" class="hint">正在检测串口…</span>
+            </div>
+            <div class="field span-2"><label class="field-label" for="cfg-baud">波特率</label><span class="serial-baud-control"><input id="cfg-baud" type="number" min="50" max="4000000" step="1" required><select id="cfg-baud-preset" aria-label="选择常用波特率" title="选择常用波特率，也可在左侧直接输入"><option value="" disabled selected>常用</option><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option><option>1000000</option><option>1500000</option><option>2000000</option><option>3000000</option><option>4000000</option></select></span></div>
+            <div class="serial-advanced-inline span-2">
+              <label class="field"><span class="field-label">数据位</span><select id="cfg-bits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label>
+              <label class="field"><span class="field-label">校验</span><select id="cfg-parity"><option value="N">无 N</option><option value="E">偶 E</option><option value="O">奇 O</option><option value="M">标记 M</option><option value="S">空格 S</option></select></label>
+              <label class="field"><span class="field-label">停止位</span><select id="cfg-stops"><option value="1">1</option><option value="1.5">1.5</option><option value="2">2</option></select></label>
+              <label class="field"><span class="field-label">流控</span><select id="cfg-flow"><option value="none">无流控</option><option value="rtscts">RTS / CTS</option><option value="xonxoff">XON / XOFF</option><option value="dsrdtr">DSR / DTR</option></select></label>
+            </div>
+            <span id="serial-format" class="hint serial-format-hint">8N1 · 无流控</span>
+            <label class="check span-2" title="接收日志滚动保留约 12 MB"><input id="cfg-save-log" type="checkbox">保存接收日志</label>
+          </form>
+        </details>
+        <details class="group">
+          <summary class="pane-head"><h2 class="pane-title">共享会话</h2></summary>
+          <label class="field"><span class="field-label">本窗口名称</span><span class="field-inline"><input id="viewer-name" type="text" maxlength="40" autocomplete="off"><button id="btn-rename" class="btn ghost small" type="button">更新</button></span></label>
+          <div id="control-status" class="serial-control" aria-live="polite">观察模式</div>
+          <details class="serial-session-details">
+            <summary>会话信息与日志</summary>
+            <dl class="serial-details"><dt>会话编号</dt><dd id="session-id">—</dd><dt>接收日志</dt><dd id="log-path">未开启</dd></dl>
+            <button id="btn-copy-log-path" class="btn ghost small" type="button" disabled>复制日志路径</button><span id="log-copy-status" class="form-status"></span>
+          </details>
+        </details>
+      </section>
+      <div id="serial-splitter" class="serial-splitter" role="separator" tabindex="0" aria-label="调整参数区与终端宽度" aria-orientation="vertical" aria-controls="serial-console" title="左右拖动调整终端宽度；双击恢复默认"></div>
+      <section id="serial-console" class="pane serial-console-pane">
+        <div class="pane-head"><h2 class="pane-title">共享终端</h2><div class="pane-tools"><button id="btn-toggle-serial-params" class="btn ghost small" type="button" aria-controls="serial-params" aria-expanded="true" title="收起或展开左侧串口参数和共享会话">隐藏参数</button><button id="btn-control" class="btn primary small" type="button" disabled>取得控制权</button><button id="btn-clear-terminal" class="btn ghost small" type="button">清屏</button><button id="btn-export" class="btn ghost small" type="button" disabled>导出缓冲</button><button id="btn-macro-toggle" class="btn ghost small" type="button" aria-pressed="true" title="显示 / 收起快捷宏">快捷宏</button><button id="btn-maximize-terminal" class="btn ghost small" type="button" aria-pressed="false" title="让终端占满窗口">最大化</button></div></div>
+        <div class="serial-file-tools"><button id="btn-transfer" class="btn ghost small" type="button">传送并执行</button><span class="hint">也可把脚本拖入终端，按目标目录直接传送并执行</span></div>
+        <div id="transfer-job" class="serial-transfer-job" role="status" hidden><span id="transfer-job-text"></span><progress id="transfer-progress" max="1"></progress><button id="btn-transfer-stop" class="btn danger small" type="button" disabled>停止 · Ctrl+C</button></div>
+        <div id="serial-stage" class="serial-stage">
+        <div id="terminal" class="serial-terminal" role="region" aria-label="串口终端" title="选中文字自动复制；右键粘贴"><div id="terminal-host" class="serial-terminal-host"></div></div>
+        <div id="serial-macro-splitter" class="serial-macro-splitter" role="separator" tabindex="0" aria-label="调整终端与快捷宏宽度" aria-orientation="vertical" aria-controls="terminal serial-macros" title="左右拖动调整终端宽度，拖到最右可收起快捷宏；双击恢复默认"></div>
+        <aside id="serial-macros" class="serial-macro-panel" aria-label="快捷命令宏">
+          <div class="serial-macro-heading"><h2 class="pane-title">快捷宏</h2><button id="btn-macro-add" class="btn ghost small" type="button">＋ 新增</button></div>
+          <p class="hint serial-macro-hint">点击按钮，将保存的内容输入当前串口。</p>
+          <div id="serial-macro-list" class="serial-macro-list"><p class="hint">正在加载…</p></div>
+          <section class="serial-file-presets" aria-label="脚本文件预设">
+            <div class="serial-macro-heading"><h2 class="pane-title">脚本预设</h2><button id="btn-file-preset-add" class="btn ghost small" type="button" disabled>＋ 新增</button></div>
+            <p class="hint serial-file-preset-hint">点击后在当前串口复制并执行。</p>
+            <div id="file-preset-list" class="serial-file-preset-list"><p class="hint">正在加载…</p></div>
+          </section>
+        </aside>
+        </div>
+        <div id="serial-height-splitter" class="serial-height-splitter" role="separator" tabindex="0" aria-label="调整终端高度" aria-orientation="horizontal" aria-controls="serial-stage" title="上下拖动调整终端高度；双击恢复自动布局"><span aria-hidden="true">⋯</span></div>
+        <div id="serial-terminal-controls">
+          <div class="serial-command-bar">
+            <form id="send-form" class="serial-send">
+              <label class="sr-only" for="send-text">发送内容</label><input id="send-text" type="text" autocomplete="off" spellcheck="false" placeholder="输入命令或登录内容" disabled>
+              <select id="send-newline" aria-label="发送换行"><option value="cr">回车 CR</option><option value="lf">换行 LF</option><option value="crlf">CRLF</option><option value="none">不追加</option></select>
+              <button id="btn-send" class="btn primary small" type="submit" disabled>发送</button>
+            </form>
+            <div class="serial-quick">
+              <button id="btn-enter" class="btn ghost small" type="button" disabled>回车</button>
+              <button id="btn-interrupt" class="btn ghost small" type="button" disabled>Ctrl+C</button>
+              <label class="check" title="发送内容不写入操作日志"><input id="sensitive-input" type="checkbox">隐藏输入</label>
+            </div>
+          </div>
+          <p class="serial-telemetry">
+            <span id="buffer-status">接收缓冲</span>
+            <span>接收 <span id="meta-rx">0 B</span></span>
+            <span>发送 <span id="meta-tx">0 B</span></span>
+            <span><span id="meta-viewers">1</span> 个窗口</span>
+          </p>
+        </div>
+        <details class="serial-events"><summary>会话事件</summary><div id="event-log" class="log" role="log" aria-label="会话事件"></div></details>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="serial-transfer-dialog" class="serial-macro-dialog serial-transfer-dialog" aria-labelledby="serial-transfer-title">
+  <form id="serial-transfer-form">
+    <h2 id="serial-transfer-title">传送并执行</h2>
+    <label class="field"><span class="field-label">预设名称（保存时使用，可留空）</span><input id="transfer-preset-name" type="text" maxlength="40" autocomplete="off" placeholder="例如 查看版本、采集日志"></label>
+    <label class="field"><span class="field-label">脚本来源</span><select id="transfer-source"><option value="windows">Windows 文件路径</option><option value="board">板子上的文件路径</option><option value="upload">选择文件</option><option value="stored" hidden>已保存的文件副本</option></select></label>
+    <label class="field"><span class="field-label" id="transfer-path-label">Windows 脚本路径</span><span class="field-inline"><input id="transfer-path" type="text" autocomplete="off" spellcheck="false" placeholder="例如 D:\scripts\test.sh"><button id="btn-transfer-pick" class="btn ghost small" type="button">选择文件</button></span></label>
+    <input id="transfer-file" type="file" hidden>
+    <label class="field"><span class="field-label">板子目标目录</span><input id="transfer-dir" type="text" value="/tmp/adb-tools" required autocomplete="off" spellcheck="false"></label>
+    <label class="field"><span class="field-label">保存文件名（留空使用原文件名）</span><input id="transfer-filename" type="text" autocomplete="off" spellcheck="false"></label>
+    <div class="serial-transfer-options"><label class="field"><span class="field-label">板子解释器</span><input id="transfer-interpreter" type="text" value="sh" required spellcheck="false"></label><label class="field"><span class="field-label">参数</span><input id="transfer-args" type="text" placeholder="例如 --mode test" autocomplete="off" spellcheck="false"></label></div>
+    <div class="serial-transfer-options"><label class="field"><span class="field-label">运行超时（秒，0 不限时）</span><input id="transfer-timeout" type="number" min="0" value="0" step="1" required></label><label class="check"><input id="transfer-overwrite" type="checkbox">覆盖同名文件</label></div>
+    <p class="hint">请先登录到空闲 Shell。Windows / 拖入文件需为 UTF-8 文本，最大 2 MB，自动转换为 LF；板子需有 printf、cat、cp、mv、rm 及 sha256sum / cksum / b2sum 之一。校验成功后才执行，副本保留在目标目录。</p>
+    <p id="transfer-error" class="hint" role="status"></p>
+    <div class="serial-macro-actions"><button id="btn-file-preset-delete" class="btn danger small" type="button" hidden>删除预设</button><button id="btn-transfer-cancel" class="btn ghost" type="button">关闭</button><span class="serial-macro-spacer"></span><button id="btn-file-preset-save" class="btn ghost" type="button" disabled>保存为预设</button><button id="btn-transfer-run" class="btn primary" type="submit" disabled>复制并执行</button></div>
+  </form>
+</dialog>
+<dialog id="serial-preset-dialog" class="serial-macro-dialog serial-preset-dialog" aria-labelledby="serial-preset-title">
+  <form id="serial-preset-form">
+    <h2 id="serial-preset-title">新增串口预设</h2>
+    <label class="field"><span class="field-label">预设名称</span><input id="serial-preset-name" type="text" maxlength="60" autocomplete="off" placeholder="例如 RK3576 调试口"></label>
+    <p class="hint">保存当前串口、波特率和数据格式；双击列表中的预设可直接连接。</p>
+    <p id="serial-preset-status" class="hint" role="status"></p>
+    <div class="serial-macro-actions">
+      <span class="serial-macro-spacer"></span>
+      <button id="btn-preset-cancel" class="btn ghost" type="button">取消</button>
+      <button id="btn-preset-confirm" class="btn primary" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="serial-macro-dialog" class="serial-macro-dialog" aria-labelledby="serial-macro-title">
+  <form id="serial-macro-form">
+    <h2 id="serial-macro-title">新增快捷宏</h2>
+    <label class="field"><span class="field-label">按钮名称（可留空）</span><input id="serial-macro-name" type="text" maxlength="40" placeholder="留空时使用内容首行，如 root" autocomplete="off"></label>
+    <label class="field"><span class="field-label">发送内容</span><textarea id="serial-macro-content" rows="4" required spellcheck="false" placeholder="例如 root；点击宏时原样发送这里的文字"></textarea></label>
+    <label class="field"><span class="field-label">末尾追加</span><select id="serial-macro-ending"><option value="none">不追加回车（仅输入内容）</option><option value="cr">回车 CR</option><option value="lf">换行 LF</option><option value="crlf">CRLF</option></select></label>
+    <p class="hint">例如内容为 root、末尾选“不追加回车”，点击按钮只输入 root。需要立即提交时选择“回车 CR”。</p>
+    <p id="serial-macro-editor-status" class="hint" role="status"></p>
+    <div class="serial-macro-actions"><button id="btn-macro-delete" class="btn danger small" type="button" hidden>删除宏</button><span class="serial-macro-spacer"></span><button id="btn-macro-cancel" class="btn ghost" type="button">取消</button><button id="btn-macro-save" class="btn primary" type="submit">保存</button></div>
+  </form>
+</dialog>
+<script src="/static/vendor/xterm/xterm.js"></script>
+<script src="/static/vendor/xterm/addon-fit.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/shell.js"></script>
+<script src="/static/serial-transfer.js"></script>
+<script src="/static/serial-monitor.js"></script>
+</body>
+</html>

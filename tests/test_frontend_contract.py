@@ -82,7 +82,7 @@ class SerialModeTest(unittest.TestCase):
 
 class SerialMonitorLayoutTest(unittest.TestCase):
     def test_session_presets_and_expanded_params(self):
-        html = read("static/serial-monitor.html")
+        html = read("static/serial-session.html")
         for dom_id in ("serial-preset-list", "btn-preset-save",
                        "btn-preset-new", "btn-preset-delete",
                        "serial-preset-dialog", "serial-preset-name",
@@ -92,7 +92,7 @@ class SerialMonitorLayoutTest(unittest.TestCase):
         self.assertNotIn('id="serial-advanced"', html)
 
     def test_compact_terminal_toolbar_and_telemetry(self):
-        html = read("static/serial-monitor.html")
+        html = read("static/serial-session.html")
         for dom_id in ("serial-command-bar", "serial-telemetry", "meta-rx",
                        "meta-tx", "meta-viewers", "buffer-status",
                        "btn-macro-toggle"):
@@ -106,7 +106,7 @@ class SerialMonitorLayoutTest(unittest.TestCase):
             self.assertIn(needle, js)
 
     def test_single_control_button_and_selection_color(self):
-        html = read("static/serial-monitor.html")
+        html = read("static/serial-session.html")
         self.assertIn('id="btn-control"', html)
         self.assertNotIn("btn-acquire", html)
         self.assertNotIn("btn-release", html)

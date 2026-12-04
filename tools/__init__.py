@@ -10,7 +10,7 @@ from tools.push_file import PushFileTool
 from tools.replace_image import ReplaceImageTool
 from tools.script_runner import ScriptRunnerTool
 from tools.ssh_tunnel import SshTunnelTool
-from tools.serial_monitor import SerialMonitorTool
+from tools.serial_manager import SerialMonitorManager as SerialMonitorTool
 
 # 侧边栏按这个顺序展示
 TOOL_CLASSES = (AlwaysAdbTool, SshTunnelTool, ScriptRunnerTool, ReplaceImageTool,

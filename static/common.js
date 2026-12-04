@@ -450,19 +450,25 @@ window.ADB = (function () {
 
   /* ---------------- 工具客户端 ---------------- */
 
-  function ToolClient(id) {
+  function ToolClient(id, query) {
     this.id = id;
+    this.query = query || null;
     this.state = null;
     this._state = null;
     this._log = null;
   }
+
+  ToolClient.prototype.url = function (action) {
+    var url = '/api/' + this.id + '/' + action;
+    return this.query ? url + '?' + new URLSearchParams(this.query).toString() : url;
+  };
 
   ToolClient.prototype.onState = function (fn) { this._state = fn; return this; };
   ToolClient.prototype.onLog = function (fn) { this._log = fn; return this; };
 
   ToolClient.prototype.connect = function (onSnapshot) {
     var self = this;
-    var es = new EventSource('/api/' + this.id + '/events');
+    var es = new EventSource(this.url('events'));
 
     es.addEventListener('open', function () { setPush('open'); });
 
@@ -492,7 +498,7 @@ window.ADB = (function () {
 
   ToolClient.prototype.post = function (action, body) {
     var self = this;
-    return postJSON('/api/' + this.id + '/' + action, body).then(function (data) {
+    return postJSON(this.url(action), body).then(function (data) {
       if (data && data.state) {
         self.state = data.state;
         if (self._state) self._state(data.state);
@@ -505,7 +511,7 @@ window.ADB = (function () {
   ToolClient.prototype.stop = function () { return this.post('stop', {}); };
   ToolClient.prototype.saveConfig = function (cfg) { return this.post('config', cfg); };
   ToolClient.prototype.preview = function (params) { return this.post('preview', params); };
-  ToolClient.prototype.devices = function () { return getJSON('/api/' + this.id + '/devices'); };
+  ToolClient.prototype.devices = function () { return getJSON(this.url('devices')); };
 
   /* ---------------- 小工具 ---------------- */
 
