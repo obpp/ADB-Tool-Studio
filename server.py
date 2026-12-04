@@ -502,6 +502,14 @@ class Handler(BaseHTTPRequestHandler):
             if tool is None:
                 return self._send_json({"error": "没有这个工具: %s" % parts[1]}, 404)
             action = parts[2]
+            if hasattr(tool, "resolve_channel"):
+                if action == "channels":
+                    return self._send_json(tool.channels())
+                channel_id = parse_qs(urlparse(self.path).query).get("channelId", [None])[0]
+                try:
+                    tool = tool.resolve_channel(channel_id)
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 404)
             if action == "state":
                 return self._send_json(tool.snapshot(include_history=True))
             if action == "events":
@@ -705,6 +713,22 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError):
                 pass
 
+        serial_manager = tool if hasattr(tool, "resolve_channel") else None
+        if serial_manager is not None:
+            if action.startswith("channels/"):
+                result = serial_manager.api(action, raw, data, query)
+                if result is None:
+                    return self._send_json({"ok": False, "error": "没有这个串口标签操作"}, 404)
+                return self._send_json(*result)
+            selected = data.get("channelId") or query.get("channelId")
+            try:
+                tool = serial_manager.resolve_channel(selected, data.get("clientId"))
+                data["channelId"] = tool.channel_id
+            except ValueError as exc:
+                if not selected and data.get("clientId"):
+                    return self._send_json({"ok": False, "needsJoin": True, "error": str(exc)}, 401)
+                return self._send_json({"ok": False, "error": str(exc)}, 404)
+
         authorize = getattr(tool, "authorize_api", None)
         if authorize is not None:
             denied = authorize(action, data)
@@ -722,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(
                     {"ok": False,
                      "error": "串口模式下该功能不可用，切回 ADB 或 SSH 后可用"}, 400)
-            ok, msg = tool.start(data)
+            ok, msg = serial_manager.start(data) if serial_manager is not None else tool.start(data)
             return self._send_json(
                 {"ok": ok, "message": msg, "state": tool.snapshot()},
                 200 if ok else 409)

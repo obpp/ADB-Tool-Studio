@@ -107,26 +107,12 @@ class SerialHttpTests(unittest.TestCase):
         self.assertEqual(self.request("ports", {}, headers={
             "Origin": "http://127.0.0.1:%d" % self.app.port})[0], 200)
 
-    def test_large_json_escaped_script_uses_its_own_body_limit(self):
-        content = "# " + '"' * (1150 * 1024) + "\n"
-        status, reply = self.request("scripts/save", self.auth(name="large.sh", content=content))
-        self.assertEqual(status, 200)
-        self.assertEqual(reply["script"]["content"], content)
-        # Rejection is based on Content-Length, before reading any body. Sending
-        # megabytes while the server closes early races with Windows TCP reset.
-        length = len(json.dumps(self.auth(padding=content)).encode())
-        connection = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=3)
-        try:
-            connection.putrequest("POST", "/api/serial_monitor/logs/clear")
-            connection.putheader("Content-Type", "application/json")
-            connection.putheader("Content-Length", str(length))
-            connection.endheaders()
-            response = connection.getresponse()
-            self.assertEqual(response.status, 413)
-            response.read()
-        finally:
-            connection.close()
-        self.assertFalse(self.factory.calls)
+    def test_retired_script_api_does_not_send_to_board(self):
+        self.connect()
+        status, reply = self.request("scripts/run", self.auth(content="echo retired"))
+        self.assertEqual(status, 410)
+        self.assertFalse(reply["ok"])
+        self.assertEqual(self.factory.devices[-1].writes, [])
 
     def test_multiple_sse_observers_and_replay_receive_same_byte_sequence(self):
         self.connect()
@@ -147,7 +133,8 @@ class SerialHttpTests(unittest.TestCase):
         self.assertEqual(len(self.factory.calls), 1)
 
     def test_static_terminal_assets_and_page_are_served_offline(self):
-        for path, expected in (("/serial-monitor", b"serial-monitor.js"),
+        for path, expected in (("/serial-monitor", b"serial-tabs.js"),
+                               ("/serial-session", b"serial-monitor.js"),
                                ("/static/vendor/xterm/xterm.js", b"Terminal"),
                                ("/static/vendor/xterm/addon-fit.js", b"FitAddon"),
                                ("/static/vendor/xterm/xterm.css", b"xterm")):

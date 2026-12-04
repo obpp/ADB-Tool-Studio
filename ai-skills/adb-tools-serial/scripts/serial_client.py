@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode, parse_qs
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 FORMAT = "adb-tools-serial-v1"
@@ -43,7 +43,7 @@ def local_url(value):
 
 
 class Bridge:
-    def __init__(self, url=None, session_file=None, timeout=5):
+    def __init__(self, url=None, session_file=None, timeout=5, channel_id=None):
         self.timeout = timeout
         self.path = Path(session_file).expanduser().resolve() if session_file else None
         self.session = {}
@@ -58,12 +58,22 @@ class Bridge:
         self.url = local_url(url or self.session.get("url") or "")
         if self.session and self.url != local_url(self.session["url"]):
             raise BridgeError("共享地址与会话文件不一致，请为另一个服务重新 join")
+        channel_id = channel_id or (parse_qs(urlsplit(url).query).get("channelId", [None])[0] if url else None)
+        saved_channel = self.session.get("channelId")
+        if channel_id and saved_channel and channel_id != saved_channel:
+            raise BridgeError("串口标签与会话文件不一致，请为目标标签重新 join")
+        self.channel_id = channel_id or saved_channel or ""
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
         tools = self.request("api/tools").get("tools", [])
         if not any(tool.get("id") == "serial_monitor" for tool in tools):
             raise BridgeError("该地址没有共享串口功能，请核对地址或软件版本")
 
     def request(self, route, body=None):
+        if route.startswith(API) and self.channel_id:
+            if body is None:
+                route += ("&" if "?" in route else "?") + urlencode({"channelId": self.channel_id})
+            else:
+                body = {**body, "channelId": self.channel_id}
         raw = json.dumps(body).encode("utf-8") if body is not None else None
         request = Request(self.url + route, raw, {"Content-Type": "application/json"})
         try:
@@ -94,6 +104,8 @@ class Bridge:
             os.close(handle)
             self.path = Path(name)
         self.session.update(format=FORMAT, url=self.url)
+        if self.channel_id:
+            self.session["channelId"] = self.channel_id
         self.path.parent.mkdir(parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(prefix=self.path.name + ".", dir=str(self.path.parent))
         try:
@@ -106,6 +118,11 @@ class Bridge:
                 os.unlink(temporary)
 
     def sync(self, state):
+        actual = state["extra"].get("channelId")
+        if actual and self.channel_id and actual != self.channel_id:
+            raise BridgeError("接口返回了其他串口标签，已停止操作")
+        if actual:
+            self.channel_id = actual
         sid = state["extra"]["sessionId"]
         changed = sid != self.session.get("sessionId", "")
         if changed:
@@ -130,12 +147,23 @@ class Bridge:
         owner = extra.get("controller")
         return {"ok": True, "url": self.url, "sessionFile": str(self.path) if self.path else None,
                 "sessionId": extra["sessionId"], "sessionChanged": changed,
-                "connected": extra["connected"], "phase": extra["phase"], "error": extra["error"],
+                "channelId": self.channel_id, "connected": extra["connected"], "phase": extra["phase"], "error": extra["error"],
                 "connection": extra.get("connection") or state["config"], "controller": owner,
                 "isController": bool(owner and owner["clientId"] == self.session.get("clientId")),
-                "firstSeq": extra["firstSeq"], "lastSeq": extra["lastSeq"], "scriptJob": extra.get("scriptJob", {})}
+                "firstSeq": extra["firstSeq"], "lastSeq": extra["lastSeq"]}
 
     def join(self, name):
+        if not self.channel_id:
+            try:
+                channels = self.request(API + "channels").get("channels", [])
+            except BridgeError as exc:
+                if exc.status != 404:
+                    raise
+                channels = []
+            if len(channels) > 1:
+                raise BridgeError("当前有多个串口标签，请先 channels 列举，再用 --channel ID join")
+            if channels:
+                self.channel_id = channels[0]["channelId"]
         if self.session.get("token"):
             # Explicitly replacing an identity must not leave its old writer lock behind.
             try:
@@ -183,6 +211,28 @@ class Bridge:
         reply = self.post("input", {"data": base64.b64encode(payload).decode(),
                                     "writeId": secrets.token_hex(16)}, generation=True)
         return {"ok": True, "bytesSent": reply["bytesSent"], "duplicate": reply["duplicate"]}
+
+    @staticmethod
+    def file_body(args):
+        body = {"remoteDir": args.to, "interpreter": args.interpreter, "args": args.args,
+                "timeout": args.timeout, "overwrite": args.overwrite, "filename": args.name or "",
+                "requestId": secrets.token_hex(16)}
+        if args.file:
+            path = Path(args.file)
+            with path.open("rb") as stream:
+                content = stream.read(2 * 1024 * 1024 + 1)
+            if len(content) > 2 * 1024 * 1024:
+                raise BridgeError("单个脚本不能超过 2 MB")
+            body.update(source="upload", name=path.name, data=base64.b64encode(content).decode())
+        else:
+            body.update(source="windows" if args.windows_path else "board", path=args.windows_path or args.board_path)
+        return body
+
+    def run_file(self, args):
+        body = self.file_body(args)
+        reply = self.post("files/run", body, generation=True)
+        return {"ok": True, "duplicate": reply["duplicate"], "channelId": self.channel_id,
+                "job": reply["state"]["extra"]["transferJob"]}
 
     def connect(self, args):
         config = {"port": args.port, "baudrate": args.baud}
@@ -250,10 +300,11 @@ def bounded_seconds(value):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--url", help="软件复制的本机共享地址")
+    result.add_argument("--channel", help="channels 返回的串口标签 ID；多个串口时必须明确选择")
     result.add_argument("--session-file", help="join 返回的本任务会话文件（不要展示内容）")
     result.add_argument("--app-dir", help="discover 读取的应用目录")
     commands = result.add_subparsers(dest="command", required=True)
-    for name in ("status", "ports", "release", "disconnect", "leave", "discover", "script-status"):
+    for name in ("status", "ports", "release", "disconnect", "leave", "discover", "channels", "close-channel", "file-status"):
         commands.add_parser(name)
     commands.add_parser("join").add_argument("--name", default="AI 串口会话")
     commands.add_parser("acquire").add_argument("--takeover", action="store_true")
@@ -275,25 +326,34 @@ def parser():
     connect.add_argument("--flow", choices=("none", "rtscts", "xonxoff", "dsrdtr"))
     connect.add_argument("--dtr", choices=("on", "off"))
     connect.add_argument("--rts", choices=("on", "off"))
-    script = commands.add_parser("script-run", help="在已连接板子上执行任意 Shell 脚本")
-    source = script.add_mutually_exclusive_group(required=True)
-    source.add_argument("--file", help="本地 UTF-8 脚本文件")
-    source.add_argument("--script-id", help="软件串口脚本库中的编号")
-    script.add_argument("--interpreter", default="sh")
-    script.add_argument("--args", default="", help="传给脚本的参数文本，支持引号")
-    script.add_argument("--remote-dir", default="/tmp")
-    script.add_argument("--timeout", type=float, default=0, help="运行超时秒数，0 不限")
-    commands.add_parser("script-stop").add_argument("--job-id", help="要停止的任务编号，默认当前任务")
+    commands.add_parser("new-channel").add_argument("--name", default="AI 串口")
+    for name in ("run-file", "save-file-preset"):
+        transfer = commands.add_parser(name, help="复制执行文件" if name == "run-file" else "保存脚本文件预设")
+        source = transfer.add_mutually_exclusive_group(required=True)
+        source.add_argument("--file", help="当前 AI 所在机器的脚本路径，读取后上传")
+        source.add_argument("--windows-path", help="运行 ADB Tool Studio 的 Windows 电脑上的脚本路径")
+        source.add_argument("--board-path", help="已经在板子上的脚本绝对路径")
+        transfer.add_argument("--to", default="/tmp/adb-tools", help="板子目标目录")
+        transfer.add_argument("--name", help="保存文件名，默认原文件名")
+        transfer.add_argument("--interpreter", default="sh")
+        transfer.add_argument("--args", default="", help="传给脚本的参数，带选项时可写 --args='--flag value'")
+        transfer.add_argument("--timeout", type=float, default=0, help="运行秒数上限，0 不限时")
+        transfer.add_argument("--overwrite", action="store_true")
+        if name == "save-file-preset":
+            transfer.add_argument("--title", default="", help="预设按钮名称")
+            transfer.add_argument("--id", default="", help="编辑已有预设时指定 ID")
+    commands.add_parser("file-presets")
+    commands.add_parser("run-file-preset").add_argument("--id", required=True)
+    commands.add_parser("delete-file-preset").add_argument("--id", required=True)
+    commands.add_parser("file-stop").add_argument("--job-id", required=True)
     return result
 
 
 def run(args):
     if args.command == "discover":
         return discover(args.app_dir)
-    client = Bridge(args.url, args.session_file)
-    if args.command.startswith("script-") and "scriptJob" not in client.state()["extra"]:
-        raise BridgeError("此服务版本尚未提供串口脚本接口，请切换到支持脚本的新版软件")
-    if args.command in ("status", "script-status"):
+    client = Bridge(args.url, args.session_file, channel_id=getattr(args, "channel", None))
+    if args.command == "status":
         return client.status()
     if args.command == "ports":
         return client.request(API + "ports", {})
@@ -303,24 +363,35 @@ def run(args):
         return client.read(args.seconds, args.tail)
     if args.command == "connect":
         return client.connect(args)
-    if args.command == "script-run":
-        body = {"interpreter": args.interpreter, "args": args.args, "remoteDir": args.remote_dir,
-                "timeout": args.timeout, "requestId": secrets.token_hex(16)}
-        if args.file:
-            path = Path(args.file)
-            if path.stat().st_size > 2 * 1024 * 1024:
-                raise BridgeError("单个脚本超过 2 MB，请拆分文件")
-            body.update(name=path.name, content=path.read_text(encoding="utf-8-sig"))
-        else:
-            body["scriptId"] = args.script_id
-        reply = client.post("scripts/run", body, generation=True)
-        return client.status(reply["state"])
-    if args.command == "script-stop":
-        job = client.state()["extra"].get("scriptJob", {})
-        if not job.get("active"):
-            raise BridgeError("当前没有活动脚本，未发送中断")
-        reply = client.post("scripts/cancel", {"jobId": args.job_id or job["id"]}, generation=True)
-        return client.status(reply["state"])
+    if args.command == "channels":
+        return client.request(API + "channels")
+    if args.command == "new-channel":
+        return client.request(API + "channels/create", {"name": args.name})
+    if args.command == "close-channel":
+        reply = client.post("channels/close", generation=True)
+        if client.path:
+            client.path.unlink(missing_ok=True)
+        return reply
+    if args.command == "run-file":
+        return client.run_file(args)
+    if args.command == "file-presets":
+        return client.post("file-presets/list")
+    if args.command == "save-file-preset":
+        body = client.file_body(args)
+        if body["source"] == "upload":
+            body["originalName"] = body.pop("name")
+        body.update(id=args.id, name=args.title)
+        return client.post("file-presets/save", body)
+    if args.command == "run-file-preset":
+        reply = client.post("file-presets/run", {"id": args.id, "requestId": secrets.token_hex(16)}, generation=True)
+        return {"ok": True, "duplicate": reply["duplicate"], "job": reply["state"]["extra"]["transferJob"]}
+    if args.command == "delete-file-preset":
+        return client.post("file-presets/delete", {"id": args.id})
+    if args.command == "file-status":
+        return client.post("files/status")
+    if args.command == "file-stop":
+        reply = client.post("files/cancel", {"jobId": args.job_id}, generation=True)
+        return {"ok": True, "job": reply["state"]["extra"]["transferJob"]}
     if args.command == "send":
         if args.key:
             payload = b"\r" if args.key == "enter" else b"\x03"

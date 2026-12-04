@@ -48,6 +48,42 @@ class SerialSkillTests(unittest.TestCase):
         self.assertTrue(reply["connected"])
         return self.factory.devices[-1]
 
+    def test_file_commands_upload_host_path_board_path_status_and_stop(self):
+        self.connect()
+        source = Path(self.temp.name) / "private-script.sh"
+        source.write_text("echo test-only-script-content\n", encoding="utf-8")
+        for selection in (("--file", str(source)), ("--windows-path", str(source)),
+                          ("--board-path", "/root/existing.sh")):
+            args = skill.parser().parse_args(["--session-file", str(self.client.path), "run-file",
+                                              *selection, "--to", "/tmp/target"])
+            result = skill.run(args)
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["job"]["active"])
+            self.assertNotIn("test-only-script-content", json.dumps(result))
+            query = skill.parser().parse_args(["--session-file", str(self.client.path), "file-status"])
+            self.assertEqual(skill.run(query)["job"]["id"], result["job"]["id"])
+            stop = skill.parser().parse_args(["--session-file", str(self.client.path), "file-stop",
+                                              "--job-id", result["job"]["id"]])
+            self.assertTrue(skill.run(stop)["ok"])
+            wait_for(lambda: not self.tool.transfer.thread.is_alive())
+            self.assertEqual(self.tool.transfer.snapshot()["phase"], "cancelled")
+
+    def test_file_preset_commands_save_list_run_and_delete(self):
+        self.connect()
+        source = Path(self.temp.name) / "preset.sh"
+        source.write_bytes(b"echo PRESET\n")
+        def command(*items):
+            return skill.run(skill.parser().parse_args(["--session-file", str(self.client.path), *items]))
+        reply = command("save-file-preset", "--title", "一键测试", "--file", str(source), "--overwrite")
+        record = reply["presets"][0]
+        self.assertEqual(record["source"], "stored")
+        self.assertEqual(command("file-presets")["presets"], [record])
+        reply = command("run-file-preset", "--id", record["id"])
+        self.assertEqual(reply["job"]["filePresetId"], record["id"])
+        command("file-stop", "--job-id", reply["job"]["id"])
+        wait_for(lambda: not self.tool.transfer.thread.is_alive())
+        self.assertEqual(command("delete-file-preset", "--id", record["id"])["presets"], [])
+
     def test_shared_reader_handoff_and_leave_keep_the_same_hardware_connection(self):
         port = self.connect()
         observer = skill.Bridge(self.app.url, Path(self.temp.name) / "observer.json")
@@ -169,34 +205,6 @@ class SerialSkillTests(unittest.TestCase):
             with self.subTest(address=address), self.assertRaises(skill.BridgeError):
                 skill.Bridge(address)
 
-    def test_script_file_cli_status_and_stop_share_the_existing_connection(self):
-        port = self.connect()
-        content = "while :; do sleep 1; done\n"
-        source = Path(self.temp.name) / "自由脚本.any"
-        source.write_text(content, encoding="utf-8")
-
-        def acknowledge(data):
-            job = self.tool.scripts.snapshot()
-            for raw_label in re.findall(rb"\\036ATS:%s:([^:']+):(?:%s|0)", data):
-                label = raw_label.decode()
-                if label == "DONE":
-                    continue
-                value = str(len(content.encode())) if label == "SIZE" else "0"
-                port.feed(b"\x1eATS:" + job["id"].encode() + b":" + raw_label + b":" + value.encode() + b"\x1f\n")
-
-        port.on_write = acknowledge
-        arguments = ["--session-file", str(self.client.path)]
-        result = skill.run(skill.parser().parse_args(arguments + ["script-run", "--file", str(source)]))
-        self.assertTrue(result["ok"])
-        wait_for(lambda: self.tool.scripts.snapshot()["phase"] == "running")
-        result = skill.run(skill.parser().parse_args(arguments + ["script-status"]))
-        self.assertTrue(result["scriptJob"]["active"])
-        self.assertEqual(len(self.factory.calls), 1)
-        result = skill.run(skill.parser().parse_args(arguments + ["script-stop"]))
-        self.assertTrue(result["ok"])
-        wait_for(lambda: not self.tool.scripts.snapshot()["active"])
-        self.assertEqual(self.tool.scripts.snapshot()["phase"], "cancelled")
-        self.assertEqual(port.writes.count(b"\x03"), 1)
 
     def test_powershell_observer_fallback_uses_the_same_live_connection(self):
         shell = shutil.which("powershell") or shutil.which("pwsh")
@@ -209,6 +217,7 @@ class SerialSkillTests(unittest.TestCase):
         reference = (SCRIPT.parents[1] / "references/http-api.md").read_text(encoding="utf-8")
         source = reference.split("```powershell\n", 1)[1].split("```", 1)[0]
         source = source.replace("127.0.0.1:PORT", "127.0.0.1:%d" % self.app.port)
+        source = source.replace("CHANNEL_ID", "default")
         source = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();\n" + source
         result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", source],
                                 capture_output=True, text=True, encoding="utf-8", timeout=10)

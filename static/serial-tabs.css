@@ -1,0 +1,19 @@
+.serial-tabs-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 20px; }
+.serial-tabs-heading h1 { font-size: 18px; margin: 0; }
+.serial-tabs-heading .hint { margin: 0; }
+.serial-tabs-toolbar { display: flex; flex: none; gap: 10px; padding: 0 20px; align-items: center; border-bottom: 1px solid var(--rule); }
+.serial-channel-tabs { display: flex; flex: 1; gap: 5px; min-width: 0; overflow-x: auto; padding: 3px 0 0; }
+.serial-channel-tab { display: flex; flex: none; align-items: center; background: var(--surface); border: 1px solid var(--rule); border-bottom: 0; border-radius: 4px 4px 0 0; }
+.serial-channel-tab.is-active { background: var(--sunk); border-top: 2px solid var(--accent); }
+.serial-channel-tab button { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; font: inherit; }
+.serial-channel-tab [role="tab"] { display: flex; align-items: center; gap: 7px; padding: 9px 7px 9px 10px; max-width: 240px; }
+.serial-channel-tab .channel-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.serial-channel-tab .channel-lamp { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.serial-channel-tab[data-phase="connected"] .channel-lamp { background: var(--good); }
+.serial-channel-tab[data-phase="error"] .channel-lamp { background: var(--critical); }
+.serial-channel-tab .channel-close { padding: 8px; font-size: 16px; }
+.serial-channel-tab .channel-close:hover { color: var(--crit-ink); }
+.serial-channel-views { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.serial-channel-frame { width: 100%; height: 100%; min-height: 0; border: 0; flex: 1; }
+#btn-new-serial { flex: none; }
+@media (max-width: 760px) { .serial-tabs-toolbar { padding: 0 12px; gap: 5px; } .serial-tabs-heading { padding: 10px 12px; } }

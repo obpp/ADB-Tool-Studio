@@ -106,9 +106,9 @@ async function main() {
     };
 
     const operator = await context.newPage();
-    await operator.goto(base + 'serial-monitor');
+    await operator.goto(base + 'serial-session?channelId=default');
     await enabled(operator, '#btn-connect', true);
-    assert.equal(await operator.locator('#connection-status').isHidden(), true, 'UART is independent of the ADB/SSH selector');
+    assert.equal(await operator.locator('#connection-status').isHidden(), false, 'the global selector includes serial mode');
     assert.equal(await operator.locator('#dev-status').isHidden(), true, 'UART does not show unrelated device state');
     assert.equal(await operator.locator('#serial-ports option').count(), 1);
     await operator.locator('#cfg-baud-preset').selectOption('115200');
@@ -190,7 +190,7 @@ async function main() {
       'the right splitter directly changes terminal and macro widths');
     await terminalFits(operator);
     const macroProbe = await context.newPage();
-    await macroProbe.goto(base + 'serial-monitor');
+    await macroProbe.goto(base + 'serial-session?channelId=default');
     await enabled(macroProbe, '#btn-control', true);
     assert.equal(await macroProbe.locator('#serial-macros').evaluate(element => element.getBoundingClientRect().width), savedMacroWidth,
       'new pages restore the macro-panel width');
@@ -258,7 +258,7 @@ async function main() {
     await terminalFits(operator);
     await operator.screenshot({ path: path.join(output, 'serial-terminal-resized.png'), fullPage: true });
     const layoutProbe = await context.newPage();
-    await layoutProbe.goto(base + 'serial-monitor');
+    await layoutProbe.goto(base + 'serial-session?channelId=default');
     await enabled(layoutProbe, '#btn-control', true);
     assert.equal(await layoutProbe.locator('#serial-stage').evaluate(element => element.getBoundingClientRect().height), savedTerminalHeight,
       'a new page restores the chosen terminal height');
@@ -284,7 +284,7 @@ async function main() {
     const originalSession = await operator.locator('#session-id').textContent();
 
     const observer = await context.newPage();
-    await observer.goto(base + 'serial-monitor');
+    await observer.goto(base + 'serial-session?channelId=default');
     await enabled(observer, '#btn-control', true);
     assert.equal(await observer.locator('.pane-params').evaluate(element => element.getBoundingClientRect().width), savedWidth,
       'a new page restores the saved panel width');
@@ -475,56 +475,6 @@ async function main() {
     await operator.waitForFunction(() => !window.__serialTestTerminal.modes.bracketedPasteMode);
     await operator.locator('#btn-enter').click();
 
-    if (process.env.SERIAL_TEST_SHELL) {
-      const device = await fixture('state');
-      const source = '#!/bin/sh\nreport() { printf "BROWSER-SCRIPT:%s 中文\\n" "$1"; }\n' +
-        '# ' + 'long source '.repeat(600) + '\nfor i in 1 2 3; do report "$i"; done\n';
-      await operator.locator('#tab-scripts').click();
-      await operator.locator('#serial-script-name').fill('自定义脚本.any');
-      await operator.locator('#serial-script-content').fill(source);
-      await operator.locator('#serial-script-directory').fill(device.scriptDirectory);
-      await operator.locator('#btn-script-save').click();
-      await operator.waitForFunction(() => document.querySelector('#serial-script-editor-status').textContent.includes('已保存'));
-      await operator.screenshot({ path: path.join(output, 'serial-script-editor.png'), fullPage: true });
-      await operator.setViewportSize({ width: 390, height: 844 });
-      await operator.locator('#serial-script-content').scrollIntoViewIfNeeded();
-      await noOverflow(operator);
-      assert.ok(await operator.evaluate(() =>
-        document.querySelector('#serial-script-content').getBoundingClientRect().bottom <=
-        document.querySelector('.serial-script-options').getBoundingClientRect().top), 'mobile script controls must not overlap');
-      await operator.screenshot({ path: path.join(output, 'serial-script-mobile.png'), fullPage: true });
-      await operator.setViewportSize({ width: 1440, height: 1000 });
-      await operator.locator('#btn-script-run').click();
-      await waitText(observer, 'BROWSER-SCRIPT:3 中文');
-      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'completed');
-      assert.ok((await operator.locator('#serial-script-progress').textContent()).includes('退出码 0'));
-      await terminalFits(operator);
-      assert.equal((await fixture('state')).opens, 1);
-      await observer.locator('#tab-scripts').click();
-      assert.equal(await observer.locator('#btn-script-run').isDisabled(), true);
-      await observer.locator('#tab-terminal').click();
-      await operator.locator('#tab-scripts').click();
-      await operator.locator('#serial-script-content').fill('printf "FAILED_SCRIPT_RESULT\\n"\nexit 9\n');
-      await operator.locator('#btn-script-run').click();
-      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'failed');
-      assert.ok((await operator.locator('#serial-script-progress').textContent()).includes('退出码 9'));
-      await operator.locator('#tab-scripts').click();
-      await operator.locator('#serial-script-files').setInputFiles({ name: '导入脚本.custom', mimeType: 'text/plain',
-        buffer: Buffer.from('\ufeff#!/bin/sh\r\nprintf "IMPORTED_SCRIPT_RESULT\\n"\r\n') });
-      await operator.waitForFunction(() => document.querySelector('#serial-script-editor-status').textContent.includes('已导入'));
-      assert.equal(await operator.locator('#serial-script-library option').count(), 3);
-      assert.equal((await operator.locator('#serial-script-content').inputValue()).includes('\r'), false);
-      await operator.locator('#btn-script-run').click();
-      await waitText(observer, 'IMPORTED_SCRIPT_RESULT');
-      await operator.waitForFunction(() => document.querySelector('#serial-script-job').getAttribute('data-phase') === 'completed');
-      await operator.screenshot({ path: path.join(output, 'serial-script-result.png'), fullPage: true });
-      await operator.reload();
-      await operator.locator('#tab-scripts').click();
-      await operator.waitForFunction(() => document.querySelectorAll('#serial-script-library option').length === 3);
-      assert.equal(await operator.locator('#send-text').isDisabled(), true, 'refresh joins as observer while the backend persists');
-      await operator.locator('#tab-terminal').click();
-    }
-
     // A replayed terminal query must never become a fresh serial write.
     await operator.close();
     const beforeReplay = (await fixture('state')).writes[0].length;
@@ -591,7 +541,7 @@ async function main() {
 
     // Closing a controlling page leaves the hardware alive for another viewer.
     const next = await context.newPage();
-    await next.goto(base + 'serial-monitor');
+    await next.goto(base + 'serial-session?channelId=default');
     await waitText(next, 'gap-marker');
     await observer.close();
     assert.equal((await fixture('state')).closed[0], false);
@@ -638,7 +588,7 @@ async function main() {
       'desktop/mobile layout', 'persistent literal macro buttons', 'macro ending and shared updates',
       'right-click copy/paste', 'clipboard ownership race', 'native clipboard bridge',
       'page close preserves connection', 'busy port', 'manual reconnect', 'USB unplug', 'stop all'],
-      serialScripts: !!process.env.SERIAL_TEST_SHELL, artifacts: output }));
+      serialScripts: false, artifacts: output }));
   } finally {
     if (context) {
       await context.setOffline(false).catch(() => {});

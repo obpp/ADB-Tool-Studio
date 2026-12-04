@@ -8,6 +8,7 @@
  */
 window.SHELL = (function () {
   'use strict';
+  if (new URLSearchParams(location.search).get('embedded') === '1') return {};
 
   var ADB = window.ADB;
   var $ = ADB.$;
@@ -134,16 +135,27 @@ window.SHELL = (function () {
         if (id !== 'serial_monitor') return ADB.postJSON('/api/' + id + '/stop', {});
         // 全部停止是显式的总停止操作。使用临时参与者走同一套控制权校验，
         // 不给普通 stop 接口留下无需凭证的旁路。
-        var actor;
-        return ADB.postJSON('/api/serial_monitor/clients/join', { name: '全部停止' }).then(function (data) {
-          if (!data.ok) throw new Error(data.error || '无法停止串口');
-          actor = { clientId: data.clientId, token: data.token, sessionId: data.state.extra.sessionId };
-          return ADB.postJSON('/api/serial_monitor/control/acquire', Object.assign({ force: true }, actor));
-        }).then(function (data) {
-          if (!data.ok) throw new Error(data.error || '无法取得串口控制权');
-          return ADB.postJSON('/api/serial_monitor/stop', actor);
-        }).finally(function () {
-          if (actor) return ADB.postJSON('/api/serial_monitor/clients/leave', actor).catch(function () {});
+        return ADB.getJSON('/api/serial_monitor/channels').catch(function () {
+          return { channels: [{ channelId: '' }] };
+        }).then(function (listing) {
+          return Promise.all(listing.channels.map(function (channel) {
+            if (channel.status === 'idle') return;
+            var actor;
+            function send(action, body) {
+              return ADB.postJSON('/api/serial_monitor/' + action,
+                Object.assign({}, body || {}, { channelId: channel.channelId }));
+            }
+            return send('clients/join', { name: '全部停止' }).then(function (data) {
+              if (!data.ok) throw new Error(data.error || '无法停止串口');
+              actor = { clientId: data.clientId, token: data.token, sessionId: data.state.extra.sessionId };
+              return send('control/acquire', Object.assign({ force: true }, actor));
+            }).then(function (data) {
+              if (!data.ok) throw new Error(data.error || '无法取得串口控制权');
+              return send('stop', actor);
+            }).finally(function () {
+              if (actor) return send('clients/leave', actor).catch(function () {});
+            });
+          }));
         });
       })).then(refresh, refresh).then(function () { stopAll.disabled = false; });
     });
