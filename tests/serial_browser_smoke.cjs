@@ -393,11 +393,72 @@ async function main() {
       await page.mouse.up();
       assert.equal(await page.evaluate(() => window.__serialTestTerminal.getSelection()), expected);
     }
+    async function clearWithMouse(page) {
+      await page.locator('#terminal').click({ position: { x: 18, y: 18 } });
+      assert.equal(await page.evaluate(() => window.__serialTestTerminal.hasSelection()), false);
+    }
+    async function selectionContrast(page) {
+      const colors = await page.evaluate(() => {
+        const selection = Array.from(document.querySelectorAll('.xterm-selection div')).find(element => {
+          const box = element.getBoundingClientRect(); return box.width > 0 && box.height > 0;
+        });
+        return { selected: selection && getComputedStyle(selection).backgroundColor,
+          background: getComputedStyle(document.querySelector('#terminal')).backgroundColor,
+          text: window.__serialTestTerminal.options.theme.selectionForeground };
+      });
+      function rgba(value) {
+        if (value.startsWith('#')) return [1, 3, 5].map(index => parseInt(value.slice(index, index + 2), 16)).concat(1);
+        const result = value.match(/[\d.]+/g).map(Number);
+        if (result.length === 3) result.push(1); return result;
+      }
+      function luminance(rgb) {
+        return rgb.slice(0, 3).map(value => { value /= 255; return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; })
+          .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      }
+      function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+      assert.ok(colors.selected, 'mouse selection must render a visible background');
+      const selected = rgba(colors.selected);
+      assert.equal(selected[3], 1, 'selection must stay opaque, including when inactive');
+      assert.ok(contrast(selected, rgba(colors.background)) >= 3, 'selection must stand out from the terminal: ' + JSON.stringify(colors));
+      assert.ok(contrast(selected, rgba(colors.text)) >= 4.5, 'selected text must remain readable: ' + JSON.stringify(colors));
+      return colors;
+    }
     let beforeClipboard = (await fixture('state')).writes[0].length;
-    // 选中即复制，不需要右键；右键始终粘贴。
+    await operator.evaluate(() => { window.__serialClipboard.text = 'KEEP_EXISTING_CLIPBOARD'; window.__serialClipboard.writes = []; });
     await selectWithMouse(operator);
+    await operator.waitForTimeout(160);
+    assert.equal(await operator.evaluate(() => window.__serialClipboard.text), 'KEEP_EXISTING_CLIPBOARD', 'selection alone must not copy');
+    assert.deepEqual(await operator.evaluate(() => window.__serialClipboard.writes), []);
+    const originalTheme = await operator.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    for (const theme of ['light', 'dark']) {
+      await operator.evaluate(theme => { document.documentElement.setAttribute('data-theme', theme); window.__serialTestTerminal.focus(); }, theme);
+      await operator.waitForTimeout(80);
+      await selectionContrast(operator);
+      await operator.screenshot({ path: path.join(output, 'serial-selection-' + theme + '.png'), fullPage: true });
+      await operator.locator('#btn-control').focus();
+      await operator.waitForTimeout(80);
+      await selectionContrast(operator);
+      await operator.screenshot({ path: path.join(output, 'serial-selection-' + theme + '-inactive.png'), fullPage: true });
+      assert.deepEqual(await operator.evaluate(() => window.__serialClipboard.writes), [], 'theme and focus changes must not copy');
+    }
+    await operator.evaluate(theme => {
+      if (theme === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme);
+    }, originalTheme);
+    const copyReads = await operator.evaluate(() => window.__serialClipboard.reads);
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(text => window.__serialClipboard.text === text, copied);
+    assert.equal(await operator.evaluate(() => window.__serialClipboard.reads), copyReads, 'right-click with selection must only copy');
+    assert.equal(await operator.evaluate(() => window.__serialTestTerminal.getSelection()), copied, 'copy keeps the selection visible');
+    await operator.evaluate(() => { window.__serialClipboard.text = 'CHANGED_ELSEWHERE'; });
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(text => window.__serialClipboard.text === text, copied);
+    assert.equal(await operator.evaluate(() => window.__serialClipboard.writes.length), 2, 'each explicit copy refreshes the clipboard');
+    await operator.evaluate(() => { window.__serialClipboard.deny = true; });
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('Ctrl+C'));
+    await operator.evaluate(() => { window.__serialClipboard.deny = false; });
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard, 'copy must not send serial bytes');
+    await clearWithMouse(operator);
     const pasteText = "printf 'RIGHT_PASTE中文\\n'";
     await operator.evaluate(text => { window.__serialClipboard.text = text; }, pasteText);
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
@@ -416,9 +477,12 @@ async function main() {
     await waitText(observer, copied);
     beforeClipboard = (await fixture('state')).writes[0].length;
     await selectWithMouse(observer);
+    await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await observer.waitForFunction(text => window.__serialClipboard.text === text, copied);
+    await clearWithMouse(observer);
     const observerReads = await observer.evaluate(() => window.__serialClipboard.reads);
     await observer.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await observer.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('观察模式'));
     assert.equal(await observer.evaluate(() => window.__serialClipboard.reads), observerReads, 'observer must not read clipboard to paste');
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
     await operator.evaluate(() => { window.__serialClipboard.text = ''; });
@@ -428,6 +492,21 @@ async function main() {
     await operator.evaluate(() => { window.__serialClipboard.deny = true; });
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('Ctrl+V'));
+    assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
+    // A pending paste must be cancelled if the user explicitly copies a selection instead.
+    await operator.evaluate(() => { window.__serialClipboard.deny = false; window.__serialClipboard.defer = true; });
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(() => typeof window.__serialClipboard.resolve === 'function');
+    await selectWithMouse(operator);
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
+    await operator.waitForFunction(text => window.__serialClipboard.text === text, copied);
+    await clearWithMouse(operator);
+    await operator.evaluate(() => {
+      window.__serialClipboard.defer = false;
+      const finish = window.__serialClipboard.resolve; delete window.__serialClipboard.resolve;
+      finish('STALE_PASTE_AFTER_COPY_MUST_NOT_SEND');
+    });
+    await operator.waitForFunction(() => document.querySelector('#serial-status').textContent.includes('未粘贴'));
     assert.equal((await fixture('state')).writes[0].length, beforeClipboard);
     await operator.evaluate(() => { window.__serialClipboard.deny = false; window.__serialClipboard.defer = true; });
     await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
@@ -459,7 +538,10 @@ async function main() {
     await feed('\r\n' + nativeCopied + '\r\n');
     await waitText(operator, nativeCopied);
     await selectWithMouse(operator, nativeCopied);
+    assert.equal(await operator.evaluate(() => window.__nativeClipboard.writes.length), 0, 'native clipboard also waits for right-click');
+    await operator.locator('#terminal').click({ button: 'right', position: { x: 18, y: 18 } });
     await operator.waitForFunction(text => window.__nativeClipboard.text === text, nativeCopied);
+    await clearWithMouse(operator);
     await operator.evaluate(() => { delete window.pywebview; });
 
     // Preserve bracketed paste when the board's terminal enables it.
@@ -586,7 +668,8 @@ async function main() {
       'draggable terminal height and persistence', 'preset and custom baud rates',
       'terminal/macro width splitter and collapse',
       'desktop/mobile layout', 'persistent literal macro buttons', 'macro ending and shared updates',
-      'right-click copy/paste', 'clipboard ownership race', 'native clipboard bridge',
+      'selection waits for right-click', 'context-sensitive right-click copy/paste', 'light/dark active/inactive selection contrast',
+      'copy cancels a pending paste', 'clipboard ownership race', 'native clipboard bridge',
       'page close preserves connection', 'busy port', 'manual reconnect', 'USB unplug', 'stop all'],
       serialScripts: false, artifacts: output }));
   } finally {
