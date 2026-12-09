@@ -10,14 +10,15 @@
   var renderQueue = [], rendering = false, replaying = false, epoch = 0;
   var txChain = Promise.resolve(), writeCounter = 0, ownerId = null, previousPhase = '';
   var selectedPreset = '', presetItems = [], presetSaving = false;
-  var clipboardBusy = false, intentionalPaste = false;
+  var clipboardBusy = false, clipboardAction = 0, intentionalPaste = false;
   var transferUI = null;
   var macroItems = [], macroRevision = -1, macroLoading = null, editingMacroId = '', macroSaving = false;
   var macroEndings = { none: '', cr: '\r', lf: '\n', crlf: '\r\n' };
+  var selectionTheme = { selectionBackground: '#2563eb', selectionInactiveBackground: '#2563eb',
+    selectionForeground: '#ffffff' };
   var terminal = new Terminal({ fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
     cursorBlink: true, scrollback: 5000, disableStdin: true, convertEol: false, rightClickSelectsWord: false,
-    theme: { selectionBackground: 'rgba(108, 111, 216, 0.55)',
-             selectionInactiveBackground: 'rgba(108, 111, 216, 0.28)' } });
+    theme: selectionTheme });
   var fit = new FitAddon.FitAddon();
   var fitFrame = 0;
   terminal.loadAddon(fit);
@@ -687,11 +688,11 @@
     var api = bridge && bridge.api;
     return api && typeof api[method] === 'function' ? api : null;
   }
-  var copiedSelection = '', copyTimer = 0;
   function copyTerminalSelection() {
-    // 选中即复制（MobaXterm 习惯）；失败时静默，不打断操作。
     var text = terminal.getSelection();
-    if (!text || text === copiedSelection) return;
+    if (!text) return;
+    // A new explicit copy cancels any clipboard read that is still waiting to paste.
+    clipboardAction++;
     var bridge = nativeClipboard('write_clipboard');
     var operation;
     if (bridge) operation = bridge.write_clipboard(text).then(function (result) {
@@ -700,19 +701,12 @@
     else if (navigator.clipboard && navigator.clipboard.writeText) {
       operation = navigator.clipboard.writeText(text);
     } else {
-      return;
+      show('剪贴板不可用，请用 Ctrl+C 复制选中内容。', 'error'); return;
     }
-    copiedSelection = text;
-    operation.catch(function () { copiedSelection = ''; });
+    operation.then(function () { show('已复制选中内容。', 'ok'); }).catch(function () {
+      show('无法复制，请用 Ctrl+C 复制选中内容。', 'error');
+    });
   }
-  function queueCopySelection() {
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(copyTerminalSelection, 80);
-  }
-  terminal.onSelectionChange(function () {
-    if (!terminal.getSelection()) copiedSelection = '';
-    queueCopySelection();
-  });
   function pasteTerminalClipboard() {
     if (!canInput()) {
       show('当前为观察模式，请先取得控制权再粘贴。', 'error');
@@ -720,6 +714,7 @@
     }
     if (clipboardBusy) return;
     var expectedEpoch = epoch, expectedSession = sessionId;
+    var expectedAction = ++clipboardAction;
     var expectedClient = credentials.clientId;
     var bridge = nativeClipboard('read_clipboard'), operation;
     clipboardBusy = true;
@@ -730,7 +725,8 @@
     else if (navigator.clipboard && navigator.clipboard.readText) operation = navigator.clipboard.readText();
     else operation = Promise.reject(new Error('剪贴板不可用'));
     operation.then(function (text) {
-      if (!canInput() || epoch !== expectedEpoch || sessionId !== expectedSession ||
+      if (!canInput() || expectedAction !== clipboardAction || terminal.hasSelection() ||
+          epoch !== expectedEpoch || sessionId !== expectedSession ||
           credentials.clientId !== expectedClient) {
         show('控制权或终端状态已变化，未粘贴；确认后请重试。', 'error'); return;
       }
@@ -750,7 +746,8 @@
   }, true);
   $('#terminal').addEventListener('contextmenu', function (event) {
     event.preventDefault(); event.stopImmediatePropagation();
-    pasteTerminalClipboard();
+    if (terminal.hasSelection()) copyTerminalSelection();
+    else pasteTerminalClipboard();
   }, true);
   $('#send-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
@@ -889,8 +886,8 @@
   };
   function updateTheme() {
     var css = getComputedStyle(document.documentElement);
-    terminal.options.theme = { background: css.getPropertyValue('--sunk').trim(),
-      foreground: css.getPropertyValue('--ink').trim(), cursor: css.getPropertyValue('--accent').trim() };
+    terminal.options.theme = Object.assign({}, selectionTheme, { background: css.getPropertyValue('--sunk').trim(),
+      foreground: css.getPropertyValue('--ink').trim(), cursor: css.getPropertyValue('--accent').trim() });
   }
   new MutationObserver(updateTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   var media = matchMedia('(prefers-color-scheme: dark)');

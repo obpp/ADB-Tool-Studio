@@ -95,6 +95,30 @@ async function main() {
     await page.waitForTimeout(150);
     state = await device(); assert.equal(Buffer.from(state.writes[1].at(-1), 'base64').toString(), 'root');
     assert.deepEqual(state.writes[0], []);
+    await b.evaluate(() => {
+      const terminal = window.__terminal, buffer = terminal.buffer.active;
+      let row = -1;
+      for (let i = 0; i < buffer.length; i++) if (buffer.getLine(i).translateToString(true) === 'BOARD_B_ACTIVE') row = i;
+      if (row < 0) throw new Error('missing copy target');
+      terminal.select(0, row, 'BOARD_B_ACTIVE'.length);
+    });
+    await page.waitForTimeout(150);
+    assert.equal(await b.evaluate(() => window.__clipboard.text), '', 'embedded selection alone must not copy');
+    await b.locator('#terminal').click({ button: 'right', position: { x: 20, y: 20 } });
+    await b.waitForFunction(() => window.__clipboard.text === 'BOARD_B_ACTIVE');
+    assert.equal(Buffer.from((await device()).writes[1].at(-1), 'base64').toString(), 'root', 'copy does not write to the board');
+    await page.evaluate(() => {
+      window.__parentClipboard = '';
+      window.pywebview = { api: { write_clipboard: async text => { window.__parentClipboard = text; return { ok: true }; } } };
+      document.documentElement.setAttribute('data-theme', 'dark');
+    });
+    await b.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark');
+    await b.locator('#terminal').click({ button: 'right', position: { x: 20, y: 20 } });
+    await page.waitForFunction(() => window.__parentClipboard === 'BOARD_B_ACTIVE');
+    if (output) await page.screenshot({ path: path.join(output, 'multi-serial-right-click-selection.png'), fullPage: true });
+    await page.evaluate(() => { delete window.pywebview; document.documentElement.setAttribute('data-theme', 'light'); });
+    await b.locator('#terminal').click({ position: { x: 20, y: 20 } });
+    assert.equal(await b.evaluate(() => window.__terminal.hasSelection()), false);
     await b.evaluate(() => { window.__clipboard.text = 'PASTE_B'; });
     await b.locator('#terminal').click({ button: 'right', position: { x: 20, y: 20 } });
     await page.waitForTimeout(150);
@@ -144,7 +168,8 @@ async function main() {
     assert.equal((await device()).opens, 3);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ ok: true, physicalOpens: 3, checks: ['two simultaneous ports', 'background output',
-      'no cross-port input/output', 'macros', 'clipboard', 'independent writer handoff', 'duplicate COM blocked',
+      'no cross-port input/output', 'macros', 'context-sensitive clipboard', 'parent native clipboard bridge',
+      'independent writer handoff', 'duplicate COM blocked',
       'single-tab close', 'refresh preserves session', 'parameter toggle', 'all stop', 'close last tab and reconnect'], artifacts: output }));
   } finally {
     if (context && base) await context.request.post(base + '__test__/shutdown', { data: {} }).catch(() => {});

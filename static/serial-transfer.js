@@ -249,7 +249,7 @@
       if (job.phase === 'uploading' && job.totalBytes) {
         $('#transfer-progress').max = job.totalBytes; $('#transfer-progress').value = job.uploadedBytes;
       } else $('#transfer-progress').removeAttribute('value');
-      terminal.title = '选中文字自动复制；右键粘贴；拖入脚本复制到 ' + $('#transfer-dir').value + ' 并执行';
+      terminal.title = '选中日志后右键复制；无选区时右键粘贴；拖入脚本复制到 ' + $('#transfer-dir').value + ' 并执行';
     };
   };
 })();
